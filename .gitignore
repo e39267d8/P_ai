@@ -1,0 +1,28 @@
+# Environment & secrets (NEVER commit .env)
+.env
+.env.*
+!.env.example
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Logs & local runtime data
+logs/
+*.jsonl
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
