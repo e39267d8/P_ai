@@ -15,3 +15,4 @@
 | TD-009 | 运行时 `TurnRequest.allowed_intents ⊆ persona.intents` 校验尚未接入 | M0 分步 | T-04 仅建立静态人设卡词表，运行时大脑编排在 T-06 实现 | 完成 T-06（大脑）时在入口校验 `allowed_intents` 为人设卡 `intents` 子集 | M0（T-06） | 已关闭（T-06） |
 | TD-010 | 人设卡 `mood` 尚未建立统一 `moods` 词表与交叉校验 | M0 分步 | 当前示例已出现十余种情绪命名，易与 `StateSummary.mood` 漂移 | 在 T-06/T-07 前为 `PersonaCard` 增加 `moods` 列表并校验 `sample_dialogues[].mood` 与 `StateSummary.mood` | M0（T-06） | 已关闭（T-06） |
 | TD-011 | 考卷多轮长对话中 `state_summary` 与 `allowed_intents` 为冻结快照 | M0 简化 | M0 尚未实现 `sim-core` 动态数值结算，逐轮重算状态缺乏规则引擎 | M1 接入 `sim-core` 后升级多轮评测为动态状态推进（T-12 报告须打印每轮完整对话方便人工判断） | M1 | 待触发 |
+| TD-012 | `[表情:...]` 与 `[已读不回]` 暂按 `NpcMessage(type="text")` 透传 | M0 简化 | 对话回合契约 v0.1 的 `NpcMessage.type` 冻结为 `"text"`，M0 命令行无富消息渲染 | M1 开发桌面客户端升级契约至 v0.2 时映射为独立消息类型 | M1 | 待触发 |

@@ -121,6 +121,7 @@ class RouteConfig(BaseModel):
     max_retries: int = Field(default=1, ge=0, le=3)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, ge=1)
+    prefill_probability: float = Field(default=0.6, ge=0.0, le=1.0)
     pricing: ModelPricing
     default_extra_body: dict[str, object] | None = None
 

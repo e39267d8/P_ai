@@ -1,0 +1,529 @@
+"""NPC mouth stage: prefix-cache-friendly prompt, anti-repetition prefill, and bubble splitting."""
+
+import hashlib
+import json
+import re
+from typing import Final, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from gradsim_ai.contracts.errors import (
+    BadRequestError,
+    ErrorCode,
+    ProviderContentBlocked,
+    UpstreamError,
+)
+from gradsim_ai.contracts.persona import PersonaCard, SpeechConstraints
+from gradsim_ai.contracts.turn import (
+    ForwardInput,
+    HistoryMessage,
+    NpcMessage,
+    TextInput,
+    TurnRequest,
+)
+from gradsim_ai.llm_gateway.client import RouteCompleter
+from gradsim_ai.llm_gateway.types import ChatMessage, LLMResult, TokenUsage
+from gradsim_ai.pipeline.brain import BrainDecision
+from gradsim_ai.pipeline.prompts import PromptTemplate
+
+RECENT_NPC_HISTORY_WINDOW: Final[int] = 3
+DEFAULT_MAX_REF_EXAMPLES: Final[int] = 3
+SPECIAL_MARKER_DELAY_MS: Final[int] = 400
+BASE_TYPING_DELAY_MS: Final[int] = 300
+MS_PER_CHAR: Final[int] = 45
+MAX_TYPING_DELAY_MS: Final[int] = 2500
+
+_SENTENCE_END_PUNCT: Final[str] = "。！？!?；;"
+_SPLIT_PUNCT: Final[str] = "。！？!?；;，,"
+_SPECIAL_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"^\[(?:表情:[^\]]+|已读不回)\]$")
+
+
+class MouthOutput(BaseModel):
+    """Normalized output of the mouth stage passed to T-08 gate and T-09 orchestrator."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["ok", "degraded"]
+    raw_text: str
+    messages: list[NpcMessage] = Field(min_length=1)
+    prefill_used: str | None = None
+    prefill_applied: bool = False
+    truncated: bool = False
+    content_blocked: bool = False
+    degrade_reason: str | None = None
+    error_code: ErrorCode | None = None
+    attempts: int = Field(ge=0)
+    model: str = Field(min_length=1)
+    prompt_version: str = Field(min_length=1)
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    cost_estimate: float = Field(default=0.0, ge=0.0)
+    latency_ms: int = Field(default=0, ge=0)
+
+
+def _hash_u64(seed: str) -> int:
+    digest = hashlib.sha256(seed.encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], byteorder="big", signed=False)
+
+
+def _hash_unit_float(seed: str) -> float:
+    return _hash_u64(seed) / float(1 << 64)
+
+
+def _recent_npc_texts(history: list[HistoryMessage]) -> list[str]:
+    return [msg.text for msg in history if msg.speaker == "npc"][-RECENT_NPC_HISTORY_WINDOW:]
+
+
+def _estimate_delay_ms(text: str) -> int:
+    if _SPECIAL_MARKER_RE.match(text):
+        return SPECIAL_MARKER_DELAY_MS
+    return min(MAX_TYPING_DELAY_MS, BASE_TYPING_DELAY_MS + len(text) * MS_PER_CHAR)
+
+
+def build_mouth_system_prompt(persona: PersonaCard, prompt_template: PromptTemplate) -> str:
+    """Build a stable system prompt containing ALL persona sample dialogues for prefix caching.
+
+    Invariant (T-07 P1):
+        Depends ONLY on ``persona`` and ``prompt_template`` so the system prompt is
+        byte-for-byte identical across intents, moods, and turns for the same persona.
+    """
+    constraints = persona.speech_constraints
+    forbidden = "、".join(constraints.forbidden_phrases) if constraints.forbidden_phrases else "无"
+    example_lines: list[str] = []
+    for idx, sample in enumerate(persona.sample_dialogues, start=1):
+        meta_parts: list[str] = []
+        if sample.intent:
+            meta_parts.append(f"intent={sample.intent}")
+        if sample.mood:
+            meta_parts.append(f"mood={sample.mood}")
+        meta = f"（{', '.join(meta_parts)}）" if meta_parts else ""
+        bubbles_joined = "\n  ".join(sample.bubbles)
+        example_lines.append(f"例 {idx}{meta} 场景：{sample.situation}\n  {bubbles_joined}")
+
+    sections = [
+        prompt_template.content,
+        "## 角色表达风格",
+        f"- 姓名：{persona.display_name}（{persona.role}）",
+        "- 语气标签：" + "、".join(persona.tone_tags),
+        "- 高频口癖：" + "、".join(persona.catchphrases),
+        (
+            f"- 气泡硬约束：最多 {constraints.max_bubbles} 条气泡，"
+            f"每条最多 {constraints.max_chars_per_bubble} 字"
+        ),
+        f"- 严禁使用短语：{forbidden}",
+        "## 全部参考示例台词",
+        "\n".join(example_lines),
+    ]
+    return "\n".join(sections)
+
+
+def select_reference_example_indices(
+    persona: PersonaCard,
+    *,
+    intent: str,
+    mood: str,
+    max_examples: int = DEFAULT_MAX_REF_EXAMPLES,
+) -> list[int]:
+    """Deterministically pick 1-based example indices matching current intent and mood."""
+    scored: list[tuple[int, int, int]] = []
+    for idx, sample in enumerate(persona.sample_dialogues, start=1):
+        if sample.intent == intent and sample.mood == mood:
+            tier = 0
+        elif sample.intent == intent:
+            tier = 1
+        elif sample.mood == mood:
+            tier = 2
+        else:
+            tier = 3
+        total_len = sum(len(b) for b in sample.bubbles)
+        scored.append((tier, total_len, idx))
+
+    scored.sort()
+    return [idx for _, _, idx in scored[:max_examples]]
+
+
+def select_prefill_starter(
+    persona: PersonaCard,
+    *,
+    intent: str,
+    history: list[HistoryMessage],
+    seed_key: str,
+    prefill_probability: float,
+) -> str | None:
+    """Deterministically choose an anti-repetition prefill starter at configured probability."""
+    starters = persona.prefill_starters.get(intent)
+    if not starters or prefill_probability <= 0.0:
+        return None
+
+    if prefill_probability < 1.0 and _hash_unit_float(f"{seed_key}:prefill_gate") >= (
+        prefill_probability
+    ):
+        return None
+
+    recent = _recent_npc_texts(history)
+    fresh = [s for s in starters if not any(msg.startswith(s) for msg in recent)]
+    pool = fresh if fresh else starters
+    return pool[_hash_u64(f"{seed_key}:prefill_pick") % len(pool)]
+
+
+def select_fallback_line(
+    persona: PersonaCard,
+    *,
+    intent: str,
+    content_blocked: bool,
+    history: list[HistoryMessage],
+    seed_key: str,
+) -> str:
+    """Deterministically rotate persona fallback lines while avoiding recent repeats."""
+    if content_blocked:
+        pool = persona.fallback_lines["content_blocked"]
+    elif intent in persona.fallback_lines:
+        pool = persona.fallback_lines[intent]
+    else:
+        pool = persona.fallback_lines["default"]
+
+    recent = _recent_npc_texts(history)
+    fresh = [line for line in pool if line not in recent]
+    candidates = fresh if fresh else pool
+    return candidates[_hash_u64(f"{seed_key}:fallback_pick") % len(candidates)]
+
+
+def _strip_speaker_prefix(line: str, display_name: str) -> str:
+    text = line.strip()
+    for sep in ("：", ":"):
+        prefix = f"{display_name}{sep}"
+        if text.startswith(prefix):
+            text = text[len(prefix) :].strip()
+    if len(text) >= 2 and text[0] in ('"', "“", "'") and text[-1] in ('"', "”", "'"):
+        inner = text[1:-1].strip()
+        if inner:
+            text = inner
+    return text
+
+
+def _try_split_two(text: str, max_chars: int) -> tuple[str, str] | None:
+    """Split an overlong line into two natural pieces near the midpoint if punctuation exists."""
+    mid = len(text) // 2
+    best_pos: int | None = None
+    best_dist = len(text) + 1
+    for idx, ch in enumerate(text):
+        if ch in _SPLIT_PUNCT and 0 < idx < len(text) - 1:
+            left_len = idx + 1
+            right_len = len(text) - left_len
+            if left_len <= max_chars and right_len <= max_chars:
+                dist = abs(idx - mid)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_pos = idx
+    if best_pos is None:
+        return None
+    left = text[: best_pos + 1].strip()
+    right = text[best_pos + 1 :].strip()
+    if not left or not right:
+        return None
+    return left, right
+
+
+def _truncate_bubble(text: str, max_chars: int) -> tuple[str, bool]:
+    """Truncate at sentence-end punctuation when possible; otherwise hard-truncate."""
+    window = text[:max_chars]
+    for idx in range(len(window) - 1, -1, -1):
+        if window[idx] in _SENTENCE_END_PUNCT:
+            candidate = window[: idx + 1].strip()
+            if candidate:
+                return candidate, False
+    return window.strip(), True
+
+
+def split_and_constrain_bubbles(
+    raw_text: str,
+    *,
+    display_name: str,
+    constraints: SpeechConstraints,
+) -> tuple[list[NpcMessage], bool]:
+    """Split newline-delimited raw text into contract-valid NpcMessages.
+
+    Overlong bubble handling order (T-07 P2-3):
+      1. Split into two bubbles at punctuation if ``max_bubbles`` allows;
+      2. Truncate at sentence-end punctuation within ``max_chars_per_bubble``;
+      3. Hard-truncate to ``max_chars_per_bubble`` and set ``truncated=True``.
+    """
+    cleaned_lines: list[str] = []
+    for raw_line in raw_text.splitlines():
+        line = _strip_speaker_prefix(raw_line, display_name)
+        if line:
+            cleaned_lines.append(line)
+
+    if not cleaned_lines:
+        return [], False
+
+    max_chars = constraints.max_chars_per_bubble
+    max_bubbles = constraints.max_bubbles
+    final_texts: list[str] = []
+    hard_truncated = False
+
+    for idx, line in enumerate(cleaned_lines):
+        if len(final_texts) >= max_bubbles:
+            break
+        if len(line) <= max_chars or _SPECIAL_MARKER_RE.match(line):
+            final_texts.append(line)
+            continue
+
+        remaining_after = len(cleaned_lines) - idx - 1
+        can_expand = len(final_texts) + 2 + min(remaining_after, 0) <= max_bubbles
+        split_pair = _try_split_two(line, max_chars) if can_expand else None
+        if split_pair is not None and len(final_texts) + 2 <= max_bubbles:
+            final_texts.extend(split_pair)
+            continue
+
+        shortened, was_hard = _truncate_bubble(line, max_chars)
+        if shortened:
+            final_texts.append(shortened)
+        if was_hard:
+            hard_truncated = True
+
+    messages = [
+        NpcMessage(type="text", text=text, delay_ms=_estimate_delay_ms(text))
+        for text in final_texts[:max_bubbles]
+    ]
+    return messages, hard_truncated
+
+
+def _format_player_input(request: TurnRequest) -> str:
+    player_input = request.player_input
+    if isinstance(player_input, TextInput):
+        return f"玩家：{player_input.text}"
+    if isinstance(player_input, ForwardInput):
+        parts = [
+            f"玩家转发了 {player_input.item_type}：{player_input.text}",
+        ]
+        if player_input.comment:
+            parts.append(f"玩家附言：{player_input.comment}")
+        return "\n".join(parts)
+    raise BadRequestError(f"Unsupported player_input type: {type(player_input).__name__}")
+
+
+def _build_mouth_user_prompt(
+    request: TurnRequest,
+    persona: PersonaCard,
+    decision: BrainDecision,
+    *,
+    rewrite_hint: str | None = None,
+) -> str:
+    approved_set = set(decision.revealed_fact_ids)
+    approved_facts = [fact for fact in request.allowed_facts if fact.fact_id in approved_set]
+    facts_block = (
+        "\n".join(f"  - {fact.text}" for fact in approved_facts)
+        if approved_facts
+        else "  （无，严禁自行补充任何未提供事实）"
+    )
+    ref_indices = select_reference_example_indices(
+        persona,
+        intent=decision.intent,
+        mood=request.state_summary.mood,
+    )
+    ref_label = "、".join(f"例 {i}" for i in ref_indices)
+
+    history_block = (
+        "\n".join(
+            f"  - {'玩家' if item.speaker == 'player' else persona.display_name}: {item.text}"
+            for item in request.history[-6:]
+        )
+        if request.history
+        else "  （首轮对话）"
+    )
+
+    lines = [
+        f"当前场景：{request.scene}",
+        f"NPC 当前情绪：{request.state_summary.mood}",
+        f"双方关系：{json.dumps(request.state_summary.relation, ensure_ascii=False)}",
+        f"本轮重点参考：{ref_label}",
+        "## 大脑决策（必须严格遵循）",
+        f"- 意图（intent）：{decision.intent}",
+        f"- 内心 OS：{decision.inner_thought}",
+        f"- 回应要点：{decision.reply_directive}",
+        "- 大脑批准透露的事实：",
+        facts_block,
+        "## 近期对话",
+        history_block,
+        "## 本轮玩家输入",
+        _format_player_input(request),
+    ]
+    if rewrite_hint:
+        lines.extend(["## 重写修正要求（务必遵守）", rewrite_hint])
+    return "\n".join(lines)
+
+
+def _make_degraded_mouth_output(
+    request: TurnRequest,
+    persona: PersonaCard,
+    decision: BrainDecision,
+    *,
+    prompt_version: str,
+    model: str,
+    attempts: int,
+    content_blocked: bool,
+    degrade_reason: str,
+    error_code: ErrorCode | None,
+    usage: TokenUsage | None = None,
+    cost_estimate: float = 0.0,
+    latency_ms: int = 0,
+    raw_text: str = "",
+) -> MouthOutput:
+    fallback_text = select_fallback_line(
+        persona,
+        intent=decision.intent,
+        content_blocked=content_blocked,
+        history=request.history,
+        seed_key=request.request_id,
+    )
+    msg = NpcMessage(
+        type="text",
+        text=fallback_text,
+        delay_ms=_estimate_delay_ms(fallback_text),
+    )
+    return MouthOutput(
+        status="degraded",
+        raw_text=raw_text or fallback_text,
+        messages=[msg],
+        prefill_used=None,
+        prefill_applied=False,
+        truncated=False,
+        content_blocked=content_blocked,
+        degrade_reason=degrade_reason,
+        error_code=error_code,
+        attempts=attempts,
+        model=model,
+        prompt_version=prompt_version,
+        usage=usage or TokenUsage(),
+        cost_estimate=round(cost_estimate, 8),
+        latency_ms=latency_ms,
+    )
+
+
+def run_mouth(
+    request: TurnRequest,
+    persona: PersonaCard,
+    decision: BrainDecision,
+    router: RouteCompleter,
+    prompt_template: PromptTemplate,
+    *,
+    route_name: str = "mouth",
+    rewrite_hint: str | None = None,
+    prefill_probability: float | None = None,
+) -> MouthOutput:
+    """Render a validated ``BrainDecision`` into persona-authentic WeChat bubbles.
+
+    Short-circuits with zero LLM calls when ``decision.status == "degraded"``.
+    Propagates ``ProviderConfigError`` directly without masking ops failures.
+    """
+    configured_model = router.model_for_route(route_name)
+
+    if decision.status == "degraded":
+        return _make_degraded_mouth_output(
+            request,
+            persona,
+            decision,
+            prompt_version=prompt_template.version_ref,
+            model=configured_model,
+            attempts=0,
+            content_blocked=decision.content_blocked,
+            degrade_reason=decision.degrade_reason or "brain_degraded",
+            error_code=decision.error_code,
+        )
+
+    effective_prob = (
+        router.prefill_probability_for_route(route_name)
+        if prefill_probability is None
+        else prefill_probability
+    )
+    prefill = select_prefill_starter(
+        persona,
+        intent=decision.intent,
+        history=request.history,
+        seed_key=request.request_id,
+        prefill_probability=effective_prob,
+    )
+
+    messages = [
+        ChatMessage(role="system", content=build_mouth_system_prompt(persona, prompt_template)),
+        ChatMessage(
+            role="user",
+            content=_build_mouth_user_prompt(
+                request,
+                persona,
+                decision,
+                rewrite_hint=rewrite_hint,
+            ),
+        ),
+    ]
+
+    try:
+        llm_result: LLMResult = router.complete_for_route(
+            route_name,
+            messages,
+            prefill=prefill,
+        )
+    except ProviderContentBlocked:
+        return _make_degraded_mouth_output(
+            request,
+            persona,
+            decision,
+            prompt_version=prompt_template.version_ref,
+            model=configured_model,
+            attempts=1,
+            content_blocked=True,
+            degrade_reason="provider_content_blocked",
+            error_code=None,
+        )
+    except UpstreamError as exc:
+        return _make_degraded_mouth_output(
+            request,
+            persona,
+            decision,
+            prompt_version=prompt_template.version_ref,
+            model=configured_model,
+            attempts=1,
+            content_blocked=False,
+            degrade_reason=exc.code.value.lower(),
+            error_code=exc.code,
+        )
+
+    bubbles, hard_truncated = split_and_constrain_bubbles(
+        llm_result.text,
+        display_name=persona.display_name,
+        constraints=persona.speech_constraints,
+    )
+    if not bubbles:
+        return _make_degraded_mouth_output(
+            request,
+            persona,
+            decision,
+            prompt_version=prompt_template.version_ref,
+            model=llm_result.model,
+            attempts=1,
+            content_blocked=False,
+            degrade_reason="mouth_empty_output",
+            error_code=ErrorCode.AI_OUTPUT_INVALID,
+            usage=llm_result.usage,
+            cost_estimate=llm_result.cost_estimate,
+            latency_ms=llm_result.latency_ms,
+            raw_text=llm_result.text,
+        )
+
+    return MouthOutput(
+        status="ok",
+        raw_text=llm_result.text,
+        messages=bubbles,
+        prefill_used=prefill,
+        prefill_applied=llm_result.prefill_applied,
+        truncated=hard_truncated,
+        content_blocked=False,
+        degrade_reason=None,
+        error_code=None,
+        attempts=1,
+        model=llm_result.model,
+        prompt_version=prompt_template.version_ref,
+        usage=llm_result.usage,
+        cost_estimate=llm_result.cost_estimate,
+        latency_ms=llm_result.latency_ms,
+    )

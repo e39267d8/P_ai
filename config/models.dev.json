@@ -40,6 +40,7 @@
       "max_retries": 1,
       "temperature": 0.85,
       "max_tokens": 256,
+      "prefill_probability": 0.6,
       "pricing": {
         "input_per_1m": 2.0,
         "output_per_1m": 8.0,

@@ -23,6 +23,10 @@ class RouteCompleter(Protocol):
         """Return configured model name for ``route_name`` (or 'unknown' if absent)."""
         ...
 
+    def prefill_probability_for_route(self, route_name: str) -> float:
+        """Return configured prefill trigger probability in [0.0, 1.0] for ``route_name``."""
+        ...
+
     def complete_for_route(
         self,
         route_name: str,

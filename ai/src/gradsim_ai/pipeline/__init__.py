@@ -11,6 +11,15 @@ from gradsim_ai.pipeline.brain import (
     run_brain,
     select_safe_fallback_intent,
 )
+from gradsim_ai.pipeline.mouth import (
+    MouthOutput,
+    build_mouth_system_prompt,
+    run_mouth,
+    select_fallback_line,
+    select_prefill_starter,
+    select_reference_example_indices,
+    split_and_constrain_bubbles,
+)
 from gradsim_ai.pipeline.prompts import PromptTemplate, load_prompt_template
 
 __all__ = [
@@ -19,10 +28,17 @@ __all__ = [
     "NEUTRAL_FALLBACK_INTENTS",
     "BrainDecision",
     "BrainRawOutput",
+    "MouthOutput",
     "PromptTemplate",
+    "build_mouth_system_prompt",
     "extract_json_object",
     "load_prompt_template",
     "parse_and_validate_brain_output",
     "run_brain",
+    "run_mouth",
+    "select_fallback_line",
+    "select_prefill_starter",
+    "select_reference_example_indices",
     "select_safe_fallback_intent",
+    "split_and_constrain_bubbles",
 ]

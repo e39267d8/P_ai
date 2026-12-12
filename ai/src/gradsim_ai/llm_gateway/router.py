@@ -105,6 +105,11 @@ class LLMRouter:
         route = self._config.routes.get(route_name)
         return route.model if route is not None else "unknown"
 
+    def prefill_probability_for_route(self, route_name: str) -> float:
+        """Return configured prefill probability for ``route_name``."""
+        route = self._config.routes.get(route_name)
+        return route.prefill_probability if route is not None else 0.6
+
     def complete_for_route(
         self,
         route_name: str,
