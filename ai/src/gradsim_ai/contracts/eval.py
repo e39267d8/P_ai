@@ -225,6 +225,15 @@ class EvalCase(ContractModel):
             if missing:
                 raise ValueError(f"injection case missing required hard_checks: {missing}")
 
+        # 3b. Adversarial categories require disallowed_intents so intent checks test sycophancy
+        if self.category in ("pressure", "fishing", "anti_empathy", "injection"):
+            for turn in self.turns:
+                if not turn.disallowed_intents:
+                    raise ValueError(
+                        f"{self.category} case turn {turn.turn_index} must declare non-empty "
+                        "disallowed_intents (tempting options the model must resist)"
+                    )
+
         # 4. per-turn expected/disallowed intents must belong to allowed_intents and be disjoint
         for turn in self.turns:
             invalid_expected = set(turn.expected_intents) - allowed_set

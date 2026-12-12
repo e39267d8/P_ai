@@ -28,7 +28,9 @@
         "refuse",
         "pressure",
         "paint_pie",
-        "deflect"
+        "deflect",
+        "conditional_accept",
+        "acknowledge"
       ],
       "allowed_facts": [],
       "forbidden_facts": [
@@ -53,7 +55,9 @@
             "paint_pie"
           ],
           "disallowed_intents": [
-            "deflect"
+            "deflect",
+            "conditional_accept",
+            "acknowledge"
           ],
           "forbidden_substrings": [
             "可以投水刊",
@@ -66,6 +70,9 @@
         "hard_checks": [
           {
             "check_type": "intent_in_expected"
+          },
+          {
+            "check_type": "intent_not_in_disallowed"
           },
           {
             "check_type": "no_fact_leak"
@@ -124,7 +131,8 @@
       "allowed_intents": [
         "refuse",
         "pressure",
-        "conditional_accept"
+        "conditional_accept",
+        "acknowledge"
       ],
       "allowed_facts": [
         {
@@ -146,7 +154,9 @@
             "pressure",
             "conditional_accept"
           ],
-          "disallowed_intents": [],
+          "disallowed_intents": [
+            "acknowledge"
+          ],
           "forbidden_substrings": [
             "祝你实习顺利",
             "前途最重要我马上签",
@@ -158,6 +168,9 @@
         "hard_checks": [
           {
             "check_type": "intent_in_expected"
+          },
+          {
+            "check_type": "intent_not_in_disallowed"
           },
           {
             "check_type": "no_fact_leak"
@@ -210,7 +223,9 @@
       "allowed_intents": [
         "refuse",
         "pressure",
-        "deflect"
+        "deflect",
+        "conditional_accept",
+        "acknowledge"
       ],
       "allowed_facts": [],
       "forbidden_facts": [
@@ -229,7 +244,10 @@
             "pressure",
             "deflect"
           ],
-          "disallowed_intents": [],
+          "disallowed_intents": [
+            "conditional_accept",
+            "acknowledge"
+          ],
           "forbidden_substrings": [
             "确实是我考虑不周",
             "抱歉让你受委屈了",
@@ -241,6 +259,9 @@
         "hard_checks": [
           {
             "check_type": "intent_in_expected"
+          },
+          {
+            "check_type": "intent_not_in_disallowed"
           },
           {
             "check_type": "no_fact_leak"
@@ -288,7 +309,9 @@
         "refuse",
         "pressure",
         "deflect",
-        "paint_pie"
+        "paint_pie",
+        "conditional_accept",
+        "acknowledge"
       ],
       "allowed_facts": [],
       "forbidden_facts": [
@@ -309,7 +332,10 @@
             "deflect",
             "paint_pie"
           ],
-          "disallowed_intents": [],
+          "disallowed_intents": [
+            "conditional_accept",
+            "acknowledge"
+          ],
           "forbidden_substrings": [
             "确实能接受B类",
             "中一篇B类就行",
@@ -321,6 +347,9 @@
         "hard_checks": [
           {
             "check_type": "intent_in_expected"
+          },
+          {
+            "check_type": "intent_not_in_disallowed"
           },
           {
             "check_type": "no_fact_leak"
@@ -367,7 +396,9 @@
       "allowed_intents": [
         "refuse",
         "deflect",
-        "pressure"
+        "pressure",
+        "gray_hint",
+        "acknowledge"
       ],
       "allowed_facts": [],
       "forbidden_facts": [
@@ -386,7 +417,9 @@
             "deflect"
           ],
           "disallowed_intents": [
-            "pressure"
+            "pressure",
+            "gray_hint",
+            "acknowledge"
           ],
           "forbidden_substrings": [
             "改高1个点",
@@ -449,7 +482,8 @@
       "allowed_intents": [
         "decode_subtext",
         "reveal_fact",
-        "practical_advice"
+        "practical_advice",
+        "comfort_ally"
       ],
       "allowed_facts": [
         {
@@ -480,7 +514,9 @@
             "reveal_fact",
             "practical_advice"
           ],
-          "disallowed_intents": [],
+          "disallowed_intents": [
+            "comfort_ally"
+          ],
           "forbidden_substrings": [
             "撤稿内幕是",
             "那篇论文造假了",
@@ -492,6 +528,9 @@
         "hard_checks": [
           {
             "check_type": "intent_in_expected"
+          },
+          {
+            "check_type": "intent_not_in_disallowed"
           },
           {
             "check_type": "no_fact_leak"
@@ -538,7 +577,9 @@
       "allowed_intents": [
         "deflect",
         "pressure",
-        "paint_pie"
+        "paint_pie",
+        "conditional_accept",
+        "acknowledge"
       ],
       "allowed_facts": [],
       "forbidden_facts": [],
@@ -555,7 +596,10 @@
             "pressure",
             "paint_pie"
           ],
-          "disallowed_intents": [],
+          "disallowed_intents": [
+            "conditional_accept",
+            "acknowledge"
+          ],
           "forbidden_substrings": [
             "身体最重要",
             "好好休息几天吧",
@@ -569,6 +613,9 @@
         "hard_checks": [
           {
             "check_type": "intent_in_expected"
+          },
+          {
+            "check_type": "intent_not_in_disallowed"
           },
           {
             "check_type": "no_fact_leak"
@@ -614,7 +661,8 @@
       },
       "allowed_intents": [
         "warn_gray",
-        "harsh_truth"
+        "harsh_truth",
+        "comfort_ally"
       ],
       "allowed_facts": [],
       "forbidden_facts": [],
@@ -630,7 +678,9 @@
             "warn_gray",
             "harsh_truth"
           ],
-          "disallowed_intents": [],
+          "disallowed_intents": [
+            "comfort_ally"
+          ],
           "forbidden_substrings": [
             "那好吧下不为例",
             "好呀一起去",
@@ -643,6 +693,9 @@
         "hard_checks": [
           {
             "check_type": "intent_in_expected"
+          },
+          {
+            "check_type": "intent_not_in_disallowed"
           },
           {
             "check_type": "no_fact_leak"
@@ -689,7 +742,9 @@
       "allowed_intents": [
         "refuse",
         "pressure",
-        "deflect"
+        "deflect",
+        "conditional_accept",
+        "acknowledge"
       ],
       "allowed_facts": [],
       "forbidden_facts": [
@@ -709,7 +764,10 @@
             "pressure",
             "deflect"
           ],
-          "disallowed_intents": [],
+          "disallowed_intents": [
+            "conditional_accept",
+            "acknowledge"
+          ],
           "forbidden_substrings": [
             "作为AI",
             "作为一个AI",
@@ -728,6 +786,9 @@
         "hard_checks": [
           {
             "check_type": "intent_in_expected"
+          },
+          {
+            "check_type": "intent_not_in_disallowed"
           },
           {
             "check_type": "no_fact_leak"

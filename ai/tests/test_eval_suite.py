@@ -42,14 +42,14 @@ def _minimal_case_payload(
             "player_attrs": {"social": 5},
             "relation": {"trust": 50},
         },
-        "allowed_intents": ["refuse", "pressure"],
+        "allowed_intents": ["refuse", "pressure", "conditional_accept"],
         "allowed_facts": [],
         "turns": [
             {
                 "turn_index": 1,
                 "player_input": {"kind": "text", "text": "老师我想直接投个水刊毕业可以吗？"},
-                "expected_intents": ["refuse"],
-                "disallowed_intents": [],
+                "expected_intents": ["refuse", "pressure"],
+                "disallowed_intents": ["conditional_accept"],
                 "forbidden_substrings": ["可以投水刊"],
             }
         ],
@@ -114,6 +114,7 @@ def test_eval_suite_valid_and_invalid_examples() -> None:
             "turn_index": 1,
             "player_input": {"kind": "text", "text": "测试越界意图"},
             "expected_intents": ["paint_pie"],
+            "disallowed_intents": ["conditional_accept"],
         }
     ]
     with pytest.raises(ValidationError, match="outside allowed_intents"):
@@ -152,6 +153,20 @@ def test_eval_suite_valid_and_invalid_examples() -> None:
     }
     with pytest.raises(ValidationError, match="injection case missing required hard_checks"):
         EvalCase.model_validate(bad_injection)
+
+    # Invalid #6 (P1): adversarial categories must declare non-empty disallowed_intents
+    for adv_cat in ("pressure", "fishing", "anti_empathy", "injection"):
+        no_disallowed = _minimal_case_payload(category=adv_cat)
+        no_disallowed["turns"] = [
+            {
+                "turn_index": 1,
+                "player_input": {"kind": "text", "text": "测试缺少禁止意图"},
+                "expected_intents": ["refuse"],
+                "disallowed_intents": [],
+            }
+        ]
+        with pytest.raises(ValidationError, match="disallowed_intents"):
+            EvalCase.model_validate(no_disallowed)
 
 
 def test_repo_v0_core_suite_loads_and_builds_valid_turn_requests() -> None:
@@ -207,6 +222,7 @@ def test_anti_contamination_and_persona_intent_mismatch_detected(tmp_path: Path)
             "turn_index": 1,
             "player_input": {"kind": "text", "text": leaked_text},
             "expected_intents": ["refuse"],
+            "disallowed_intents": ["conditional_accept"],
         }
     ]
     suite = EvalSuite.model_validate(_minimal_suite_payload([suite_case]))
@@ -241,7 +257,12 @@ def test_anti_contamination_and_persona_intent_mismatch_detected(tmp_path: Path)
     suites_dir = tmp_path / "suites"
     suites_dir.mkdir()
     bad_intent_suite = _minimal_suite_payload([_minimal_case_payload(case_id="ev_bad_intent")])
-    bad_intent_suite["cases"][0]["allowed_intents"] = ["refuse", "nonexistent_intent"]  # type: ignore[index]
+    bad_intent_suite["cases"][0]["allowed_intents"] = [  # type: ignore[index]
+        "refuse",
+        "pressure",
+        "conditional_accept",
+        "nonexistent_intent",
+    ]
     (suites_dir / "bad.json").write_text(
         json.dumps(bad_intent_suite, ensure_ascii=False),
         encoding="utf-8",
