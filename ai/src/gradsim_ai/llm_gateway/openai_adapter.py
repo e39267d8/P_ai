@@ -86,11 +86,24 @@ def _extract_content(raw_response: object) -> str:
     if not choices or not isinstance(choices, list):
         raise InvariantError("Upstream LLM returned empty choices")
     first_choice = choices[0]
+    finish_reason = getattr(first_choice, "finish_reason", None)
+    if isinstance(finish_reason, str) and finish_reason.casefold() == "content_filter":
+        raise ProviderContentBlocked(
+            "Upstream provider filtered model output (finish_reason=content_filter)",
+            provider_code="content_filter",
+        )
     message = getattr(first_choice, "message", None)
     content = getattr(message, "content", None)
     if not isinstance(content, str):
         raise InvariantError("Upstream LLM returned non-text or empty message content")
     return content
+
+
+def _matches_provider_code(provider_code: str | None, configured_codes: list[str]) -> bool:
+    if provider_code is None:
+        return False
+    normalized = provider_code.casefold()
+    return any(code.casefold() == normalized for code in configured_codes)
 
 
 def _map_status_error(exc: openai.APIStatusError, config: ProviderConfig) -> Exception:
@@ -104,20 +117,26 @@ def _map_status_error(exc: openai.APIStatusError, config: ProviderConfig) -> Exc
             details={"status_code": status_code, "provider_code": provider_code},
         )
 
-    if status_code in (401, 402, 403) or (
-        provider_code is not None and provider_code in config.insufficient_balance_codes
+    if status_code in (401, 402, 403) or _matches_provider_code(
+        provider_code,
+        config.insufficient_balance_codes,
     ):
         return ProviderConfigError(
             f"Upstream provider authentication or balance error (HTTP {status_code})",
             details={"status_code": status_code, "provider_code": provider_code},
         )
 
-    if provider_code is not None and provider_code in config.content_block_codes:
+    if _matches_provider_code(provider_code, config.content_block_codes):
         return ProviderContentBlocked(
             f"Upstream provider blocked request due to content moderation ({provider_code})",
             provider_code=provider_code,
         )
 
+    logger.warning(
+        "Unrecognized upstream 4xx error: status_code=%s provider_code=%s",
+        status_code,
+        provider_code,
+    )
     return InvariantError(
         f"Upstream provider rejected request with HTTP {status_code}",
         details={"status_code": status_code, "provider_code": provider_code},

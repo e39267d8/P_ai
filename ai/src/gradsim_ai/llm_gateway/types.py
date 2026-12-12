@@ -34,6 +34,7 @@ class ModelPricing(BaseModel):
     input_per_1m: float = Field(ge=0.0)
     output_per_1m: float = Field(ge=0.0)
     cached_input_per_1m: float | None = Field(default=None, ge=0.0)
+    source: str | None = Field(default=None, min_length=1)
 
     def estimate_cost(self, usage: TokenUsage) -> float:
         """Estimate monetary cost for ``usage``, accounting for cached input tokens."""

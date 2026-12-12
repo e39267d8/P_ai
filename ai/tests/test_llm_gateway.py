@@ -90,8 +90,9 @@ class _StubSDK:
 
 
 def _fake_completion_response(
-    content: str,
+    content: str | None,
     *,
+    finish_reason: str = "stop",
     prompt_tokens: int = 1000,
     completion_tokens: int = 200,
     cached_tokens: int = 0,
@@ -110,7 +111,12 @@ def _fake_completion_response(
             prompt_tokens_details=SimpleNamespace(cached_tokens=cached_tokens),
         )
     return SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+        choices=[
+            SimpleNamespace(
+                finish_reason=finish_reason,
+                message=SimpleNamespace(content=content),
+            )
+        ],
         usage=usage,
     )
 
@@ -371,6 +377,7 @@ def test_router_loads_repo_configs_routes_and_estimates_cost() -> None:
 
     assert collect_required_env_vars(test_cfg) == []
     assert collect_required_env_vars(dev_cfg) == ["DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY"]
+    assert dev_cfg.routes["brain"].pricing.source is not None
 
     mock_client = MockLLMClient(
         [
@@ -420,3 +427,84 @@ def test_router_fails_fast_when_required_api_key_or_route_missing() -> None:
                 },
             }
         )
+
+
+def test_http_200_content_filter_raises_provider_content_blocked_without_retry() -> None:
+    """P1 fix: HTTP 200 + finish_reason='content_filter' maps to ProviderContentBlocked."""
+    provider_cfg = ProviderConfig(
+        kind="openai_compatible",
+        base_url="https://example.invalid/v1",
+        api_key_env="DUMMY_KEY_ENV",
+    )
+
+    # Case A: HTTP 200 with finish_reason="content_filter" and None/truncated content
+    for raw_content in (None, "被截断的一半"):
+        stub_sdk = _StubSDK(_fake_completion_response(raw_content, finish_reason="content_filter"))
+        adapter = OpenAICompatibleClient(
+            provider_cfg,
+            api_key="dummy-test-token",
+            sdk_client=stub_sdk,
+        )
+        with pytest.raises(ProviderContentBlocked) as exc_info:
+            complete_with_retry(adapter, _sample_request(), max_retries=1)
+        assert exc_info.value.provider_code == "content_filter"
+        assert len(stub_sdk.completions_api.captured_kwargs) == 1
+
+    # Case B: MockLLM simulating 200 + content_filter does not retry
+    mock = MockLLMClient(
+        [ProviderContentBlocked("filtered output", provider_code="content_filter")]
+    )
+    with pytest.raises(ProviderContentBlocked) as exc_mock:
+        complete_with_retry(mock, _sample_request(), max_retries=1)
+    assert exc_mock.value.provider_code == "content_filter"
+    assert len(mock.calls) == 1
+
+
+def test_case_insensitive_code_matching_and_unrecognized_4xx_logging(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """P2-1: provider error codes match case-insensitively and unknown 4xx logs code only."""
+    secret_token = "unit-test-secret-marker-888"
+    provider_cfg = ProviderConfig(
+        kind="openai_compatible",
+        base_url="https://example.invalid/v1",
+        api_key_env="DUMMY_KEY_ENV",
+        content_block_codes=["DataInspectionFailed"],
+        insufficient_balance_codes=["Arrearage"],
+    )
+
+    c_mod = OpenAICompatibleClient(
+        provider_cfg,
+        api_key=secret_token,
+        sdk_client=_StubSDK(
+            _fake_status_error(400, body={"error": {"code": "datainspectionfailed"}})
+        ),
+    )
+    with pytest.raises(ProviderContentBlocked):
+        c_mod.complete(_sample_request())
+
+    c_bal = OpenAICompatibleClient(
+        provider_cfg,
+        api_key=secret_token,
+        sdk_client=_StubSDK(_fake_status_error(400, body={"error": {"code": "ARREARAGE"}})),
+    )
+    with pytest.raises(ProviderConfigError):
+        c_bal.complete(_sample_request())
+
+    c_unknown = OpenAICompatibleClient(
+        provider_cfg,
+        api_key=secret_token,
+        sdk_client=_StubSDK(
+            _fake_status_error(
+                400,
+                body={"error": {"code": "some_new_vendor_code", "message": "raw sensitive body"}},
+            )
+        ),
+    )
+    with caplog.at_level(logging.WARNING), pytest.raises(InvariantError):
+        c_unknown.complete(_sample_request())
+
+    assert "status_code=400" in caplog.text
+    assert "provider_code=some_new_vendor_code" in caplog.text
+    assert "raw sensitive body" not in caplog.text
+    assert secret_token not in caplog.text
