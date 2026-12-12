@@ -27,6 +27,8 @@ def _valid_persona_payload() -> dict[str, object]:
             "paint_pie",
             "acknowledge",
         ],
+        "fallback_intent": "deflect",
+        "moods": ["impatient", "neutral"],
         "background": "某虚构高校计算机学院青椒副教授，面临非升即走考核压力。",
         "core_motivations": ["考核期内拿下顶会与国自然结题"],
         "vulnerabilities": ["极度焦虑学生进度慢拖累自己考核"],
@@ -194,3 +196,17 @@ def test_repo_persona_cards_are_valid_drafts() -> None:
     bad_status["content_status"] = "published"
     with pytest.raises(ValidationError):
         PersonaCard.model_validate(bad_status)
+
+    # fallback_intent outside intents must fail
+    bad_fb_intent = _valid_persona_payload()
+    bad_fb_intent["fallback_intent"] = "nonexistent_intent"
+    with pytest.raises(ValidationError, match="fallback_intent"):
+        PersonaCard.model_validate(bad_fb_intent)
+
+    # sample_dialogues mood outside moods vocabulary must fail (TD-010)
+    bad_mood = _valid_persona_payload()
+    samples = list(bad_mood["sample_dialogues"])  # type: ignore[arg-type]
+    samples[0] = {**samples[0], "mood": "furious_typo"}
+    bad_mood["sample_dialogues"] = samples
+    with pytest.raises(ValidationError, match="mood"):
+        PersonaCard.model_validate(bad_mood)

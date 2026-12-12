@@ -15,6 +15,16 @@
     "gray_hint",
     "acknowledge"
   ],
+  "fallback_intent": "deflect",
+  "moods": [
+    "impatient",
+    "anxious",
+    "angry",
+    "cold",
+    "calculating",
+    "guarded",
+    "slightly_relieved"
+  ],
   "background": "东海理工学院计算机系青年副教授，入职第四年，正处在六年非升即走考核的最后窗口期。手里有一个青年基金待结题、几张紧巴巴的课题组 GPU 卡，上面有学院指标压着，下面带四五个硕士，自己经常凌晨两点还在改本子和看论文，焦虑感极强。",
   "core_motivations": [
     "在非升即走考核截止前凑够顶会或高水平一作/通讯成果，保住教职",

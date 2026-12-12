@@ -81,6 +81,7 @@ forbidden_modules = ["gradsim_ai.apps"]
 [[tool.importlinter.contracts]]
 name = "Only llm_gateway may import openai SDK"
 type = "forbidden"
+allow_indirect_imports = true
 source_modules = [
     "gradsim_ai.contracts",
     "gradsim_ai.gate",

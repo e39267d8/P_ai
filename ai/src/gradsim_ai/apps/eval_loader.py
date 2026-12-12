@@ -201,6 +201,11 @@ def validate_eval_suites(
                         f"{suite.suite_id}/{case.case_id}: allowed_intents {unknown_intents} "
                         f"not declared in persona {card.persona_ref}"
                     )
+                if case.state_summary.mood not in card.moods:
+                    errors.append(
+                        f"{suite.suite_id}/{case.case_id}: state_summary.mood "
+                        f"{case.state_summary.mood!r} not declared in persona {card.persona_ref}"
+                    )
 
     errors.extend(
         check_no_eval_leak(loaded_suites, personas_dir=personas_dir, prompts_dir=prompts_dir)

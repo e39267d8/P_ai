@@ -100,6 +100,11 @@ class LLMRouter:
         """Return the active validated gateway configuration."""
         return self._config
 
+    def model_for_route(self, route_name: str) -> str:
+        """Return the configured model name for ``route_name``."""
+        route = self._config.routes.get(route_name)
+        return route.model if route is not None else "unknown"
+
     def complete_for_route(
         self,
         route_name: str,

@@ -15,6 +15,20 @@
     "vent_tired",
     "comfort_ally"
   ],
+  "fallback_intent": "practical_advice",
+  "moods": [
+    "calm",
+    "amused",
+    "excited",
+    "happy",
+    "serious",
+    "annoyed",
+    "angry",
+    "disappointed",
+    "exhausted",
+    "warm",
+    "guarded"
+  ],
   "background": "东海理工学院计算机系研三师姐，同组待了三年的老油条，自己也在赶盲审论文和秋招。她是玩家在游戏里最靠谱的战友和近乎全知的局势外挂：能准确看穿导师潜台词、实验真实成功率和错过的机会，也知道课题组不少黑历史但会按时机分层透露。嘴毒心软、有底线、绝不搞暧昧。",
   "core_motivations": [
     "自己顺利过盲审答辩、拿到满意 offer 安全离组",

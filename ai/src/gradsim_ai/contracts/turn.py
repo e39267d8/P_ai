@@ -181,7 +181,14 @@ class TurnMeta(ContractModel):
 
 
 class TurnResponse(ContractModel):
-    """Dialogue turn response payload (contract v0.1)."""
+    """Dialogue turn response payload (contract v0.1).
+
+    Degraded-mode rule:
+        When ``status == "degraded"``, the caller MUST NOT apply any game state or
+        numeric mutation associated with ``intent``. In degraded mode, ``intent`` is
+        used strictly for selecting fallback dialogue lines and ``revealed_fact_ids``
+        must remain empty.
+    """
 
     contract_version: Literal["0.1"] = CONTRACT_VERSION
     request_id: str = Field(min_length=1, max_length=MAX_ID_LEN)

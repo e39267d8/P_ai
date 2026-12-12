@@ -1,6 +1,6 @@
 """LLM gateway: provider-agnostic client protocol, OpenAI adapter, router, and MockLLM."""
 
-from gradsim_ai.llm_gateway.client import LLMClient, complete_with_retry
+from gradsim_ai.llm_gateway.client import LLMClient, RouteCompleter, complete_with_retry
 from gradsim_ai.llm_gateway.mock import MockLLMClient, MockStep
 from gradsim_ai.llm_gateway.openai_adapter import OpenAICompatibleClient
 from gradsim_ai.llm_gateway.router import (
@@ -33,6 +33,7 @@ __all__ = [
     "OpenAICompatibleClient",
     "PrefillMode",
     "ProviderConfig",
+    "RouteCompleter",
     "RouteConfig",
     "TokenUsage",
     "collect_required_env_vars",

@@ -105,8 +105,10 @@ class PersonaCard(ContractModel):
     role: Literal["advisor", "senior_sister", "peer", "reviewer", "other"]
     archetype: str = Field(min_length=1, max_length=64)
 
-    # Canonical intent vocabulary supported by this persona (P1-1)
+    # Canonical intent and mood vocabularies supported by this persona (P1-1, TD-010)
     intents: list[str] = Field(min_length=1, max_length=20)
+    fallback_intent: str = Field(min_length=1, max_length=MAX_INTENT_LEN)
+    moods: list[str] = Field(min_length=1, max_length=20)
 
     # Brain-facing fields (motivations, vulnerabilities, taboos, stance)
     background: str = Field(min_length=1, max_length=MAX_BACKGROUND_LEN)
@@ -155,6 +157,17 @@ class PersonaCard(ContractModel):
             snake_case=True,
         )
 
+    @field_validator("moods")
+    @classmethod
+    def _check_moods(cls, value: list[str]) -> list[str]:
+        return _validate_string_list(
+            value,
+            field_name="moods",
+            max_item_len=MAX_MOOD_LEN,
+            unique=True,
+            snake_case=True,
+        )
+
     @field_validator("core_motivations", "vulnerabilities", "taboos", "stance_rules")
     @classmethod
     def _check_rule_lists(cls, value: list[str], info: object) -> list[str]:
@@ -180,6 +193,10 @@ class PersonaCard(ContractModel):
     @model_validator(mode="after")
     def _validate_intent_references_and_fallbacks(self) -> Self:
         intent_set = set(self.intents)
+        mood_set = set(self.moods)
+
+        if self.fallback_intent not in intent_set:
+            raise ValueError(f"fallback_intent {self.fallback_intent!r} is not declared in intents")
 
         # 1. prefill_starters keys must belong to intents and have non-empty starter phrases
         for intent_key, starters in self.prefill_starters.items():
@@ -194,11 +211,15 @@ class PersonaCard(ContractModel):
                 unique=True,
             )
 
-        # 2. sample_dialogues[].intent (when present) must belong to intents
+        # 2. sample_dialogues[].intent and .mood (when present) must belong to vocabularies
         for idx, sample in enumerate(self.sample_dialogues):
             if sample.intent is not None and sample.intent not in intent_set:
                 raise ValueError(
                     f"sample_dialogues[{idx}].intent {sample.intent!r} is not declared in intents"
+                )
+            if sample.mood is not None and sample.mood not in mood_set:
+                raise ValueError(
+                    f"sample_dialogues[{idx}].mood {sample.mood!r} is not declared in moods"
                 )
 
         # 3. fallback_lines must contain reserved keys, and non-reserved keys must be in intents
