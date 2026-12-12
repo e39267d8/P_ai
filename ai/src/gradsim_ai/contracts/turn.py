@@ -183,11 +183,12 @@ class TurnMeta(ContractModel):
 class TurnResponse(ContractModel):
     """Dialogue turn response payload (contract v0.1).
 
-    Degraded-mode rule:
-        When ``status == "degraded"``, the caller MUST NOT apply any game state or
-        numeric mutation associated with ``intent``. In degraded mode, ``intent`` is
-        used strictly for selecting fallback dialogue lines and ``revealed_fact_ids``
-        must remain empty.
+    State-mutation invariants:
+        When ``status == "degraded"`` OR ``flags.crisis_detected is True``, the caller
+        MUST NOT apply any game state or numeric mutation associated with ``intent``.
+        When ``flags.crisis_detected is True``, the caller MUST display ``messages`` in
+        a standalone system card and MUST NOT append that turn's player input or system
+        messages to subsequent ``history``.
     """
 
     contract_version: Literal["0.1"] = CONTRACT_VERSION

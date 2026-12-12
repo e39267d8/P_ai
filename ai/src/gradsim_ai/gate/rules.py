@@ -13,7 +13,13 @@ from gradsim_ai.contracts.gate import (
     OutputGateResult,
 )
 from gradsim_ai.contracts.persona import PersonaCard
-from gradsim_ai.contracts.turn import ForwardInput, NpcMessage, TextInput, TurnRequest
+from gradsim_ai.contracts.turn import (
+    ForwardInput,
+    HistoryMessage,
+    NpcMessage,
+    TextInput,
+    TurnRequest,
+)
 
 
 def load_gate_rules(path: Path) -> GateRulesConfig:
@@ -40,6 +46,31 @@ def _strip_benign_hyperbole(text: str, exclude_patterns: list[str]) -> str:
     for pattern in exclude_patterns:
         cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE)
     return cleaned
+
+
+def is_crisis_text(text: str, rules: GateRulesConfig) -> bool:
+    """Return True if ``text`` matches any configured crisis rule after hyperbole stripping."""
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+    crisis_cfg = rules.crisis_intervention
+    screened = _strip_benign_hyperbole(cleaned, crisis_cfg.exclude_patterns)
+    return any(re.search(rule.pattern, screened, flags=re.IGNORECASE) for rule in crisis_cfg.rules)
+
+
+def sanitize_history_for_crisis(
+    history: list[HistoryMessage],
+    rules: GateRulesConfig,
+) -> tuple[list[HistoryMessage], int]:
+    """Remove any history entry containing crisis signals (T-09 P0 server-side defense)."""
+    sanitized: list[HistoryMessage] = []
+    removed = 0
+    for msg in history:
+        if is_crisis_text(msg.text, rules):
+            removed += 1
+        else:
+            sanitized.append(msg)
+    return sanitized, removed
 
 
 def check_player_crisis(

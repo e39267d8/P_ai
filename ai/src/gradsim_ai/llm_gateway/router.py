@@ -1,13 +1,18 @@
 """Configuration-driven LLM router with cost estimation and retry management."""
 
 import json
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from gradsim_ai.contracts.errors import InvariantError, ProviderConfigError
-from gradsim_ai.llm_gateway.client import LLMClient, complete_with_retry
+from gradsim_ai.llm_gateway.client import (
+    DEFAULT_RATE_LIMIT_BACKOFF_S,
+    LLMClient,
+    complete_with_retry,
+)
 from gradsim_ai.llm_gateway.mock import MockLLMClient
 from gradsim_ai.llm_gateway.openai_adapter import OpenAICompatibleClient
 from gradsim_ai.llm_gateway.types import (
@@ -74,8 +79,14 @@ class LLMRouter:
         *,
         api_keys: Mapping[str, str] | None = None,
         clients: Mapping[str, LLMClient] | None = None,
+        rate_limit_backoff_s: float = DEFAULT_RATE_LIMIT_BACKOFF_S,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        clock_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         self._config = config
+        self._rate_limit_backoff_s = rate_limit_backoff_s
+        self._sleep_fn = sleep_fn
+        self._clock_fn = clock_fn
         provided_keys = api_keys or {}
         provided_clients = clients or {}
         self._clients: dict[str, LLMClient] = {}
@@ -119,6 +130,7 @@ class LLMRouter:
         extra_body: Mapping[str, object] | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        deadline_monotonic: float | None = None,
     ) -> LLMResult:
         """Execute a completion on ``route_name`` with configured retry and pricing."""
         route = self._config.routes.get(route_name)
@@ -144,6 +156,14 @@ class LLMRouter:
         )
 
         client = self._clients[route.provider]
-        result = complete_with_retry(client, request, max_retries=route.max_retries)
+        result = complete_with_retry(
+            client,
+            request,
+            max_retries=route.max_retries,
+            deadline_monotonic=deadline_monotonic,
+            rate_limit_backoff_s=self._rate_limit_backoff_s,
+            sleep_fn=self._sleep_fn,
+            clock_fn=self._clock_fn,
+        )
         cost = route.pricing.estimate_cost(result.usage)
         return result.model_copy(update={"cost_estimate": cost})

@@ -132,6 +132,8 @@ class GatewayConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     env: Literal["test", "dev", "prod"]
+    dialogue_logging_enabled: bool = False
+    data_source: str = Field(default="internal_test", min_length=1, max_length=64)
     providers: dict[str, ProviderConfig] = Field(min_length=1)
     routes: dict[str, RouteConfig] = Field(min_length=1)
 

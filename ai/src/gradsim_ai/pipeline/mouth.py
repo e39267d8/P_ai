@@ -412,6 +412,7 @@ def run_mouth(
     route_name: str = "mouth",
     rewrite_hint: str | None = None,
     prefill_probability: float | None = None,
+    deadline_monotonic: float | None = None,
 ) -> MouthOutput:
     """Render a validated ``BrainDecision`` into persona-authentic WeChat bubbles.
 
@@ -464,6 +465,7 @@ def run_mouth(
             route_name,
             messages,
             prefill=prefill,
+            deadline_monotonic=deadline_monotonic,
         )
     except ProviderContentBlocked:
         return _make_degraded_mouth_output(

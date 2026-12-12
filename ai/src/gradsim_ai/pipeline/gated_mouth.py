@@ -86,6 +86,7 @@ def run_gated_mouth(
     route_name: str = "mouth",
     max_rewrites: int = 1,
     prefill_probability: float | None = None,
+    deadline_monotonic: float | None = None,
 ) -> MouthOutput:
     """Run mouth stage guarded by output gate with at most ``max_rewrites`` rewrite(s).
 
@@ -102,6 +103,7 @@ def run_gated_mouth(
         mouth_prompt,
         route_name=route_name,
         prefill_probability=prefill_probability,
+        deadline_monotonic=deadline_monotonic,
     )
     if first.status == "degraded":
         return first
@@ -159,6 +161,7 @@ def run_gated_mouth(
         route_name=route_name,
         rewrite_hint=first_verdict.rewrite_hint,
         prefill_probability=1.0,
+        deadline_monotonic=deadline_monotonic,
     )
     total_usage = _merge_usage(first.usage, second.usage)
     total_cost = first.cost_estimate + second.cost_estimate

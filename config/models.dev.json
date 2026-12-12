@@ -1,5 +1,7 @@
 {
   "env": "dev",
+  "dialogue_logging_enabled": true,
+  "data_source": "internal_test",
   "providers": {
     "deepseek_beta": {
       "kind": "openai_compatible",

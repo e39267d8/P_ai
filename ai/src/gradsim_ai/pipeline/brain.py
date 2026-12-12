@@ -275,6 +275,7 @@ def run_brain(
     *,
     route_name: str = "brain",
     max_repair_attempts: int = 1,
+    deadline_monotonic: float | None = None,
 ) -> BrainDecision:
     """Execute the NPC brain decision step with 1 repair retry and safe degradation.
 
@@ -299,7 +300,11 @@ def run_brain(
 
     for attempt in range(1, max_repair_attempts + 2):
         try:
-            llm_result: LLMResult = router.complete_for_route(route_name, messages)
+            llm_result: LLMResult = router.complete_for_route(
+                route_name,
+                messages,
+                deadline_monotonic=deadline_monotonic,
+            )
         except ProviderContentBlocked:
             return _make_degraded_decision(
                 request,
