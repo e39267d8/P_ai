@@ -41,9 +41,11 @@ def load_gateway_config(path: Path) -> GatewayConfig:
 
 
 def collect_required_env_vars(config: GatewayConfig) -> list[str]:
-    """Return sorted unique environment variable names required by ``config``."""
+    """Return sorted unique env var names required by providers active in ``config.routes``."""
+    active_providers = {route.provider for route in config.routes.values()}
     env_vars: set[str] = set()
-    for provider in config.providers.values():
+    for provider_name in active_providers:
+        provider = config.providers[provider_name]
         if provider.kind == "openai_compatible" and provider.api_key_env:
             env_vars.add(provider.api_key_env)
     return sorted(env_vars)
@@ -91,7 +93,9 @@ class LLMRouter:
         provided_clients = clients or {}
         self._clients: dict[str, LLMClient] = {}
 
-        for provider_name, provider_cfg in config.providers.items():
+        active_providers = {route.provider for route in config.routes.values()}
+        for provider_name in active_providers:
+            provider_cfg = config.providers[provider_name]
             if provider_name in provided_clients:
                 self._clients[provider_name] = provided_clients[provider_name]
             elif provider_cfg.kind == "mock":

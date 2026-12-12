@@ -376,8 +376,12 @@ def test_router_loads_repo_configs_routes_and_estimates_cost() -> None:
     dev_cfg = load_gateway_config(REPO_ROOT / "config" / "models.dev.json")
 
     assert collect_required_env_vars(test_cfg) == []
-    assert collect_required_env_vars(dev_cfg) == ["DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY"]
+    assert collect_required_env_vars(dev_cfg) == ["DEEPSEEK_API_KEY"]
     assert dev_cfg.routes["brain"].pricing.source is not None
+
+    # Standby providers not referenced by any route do not require API keys
+    dev_router = LLMRouter(dev_cfg, api_keys={"DEEPSEEK_API_KEY": "dummy-deepseek-key"})
+    assert dev_router.config.env == "dev"
 
     mock_client = MockLLMClient(
         [
