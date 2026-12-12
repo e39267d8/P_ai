@@ -16,6 +16,14 @@ from gradsim_ai.contracts.errors import (
     UpstreamErrorCode,
     is_retryable_error,
 )
+from gradsim_ai.contracts.persona import (
+    MIN_SAMPLE_DIALOGUES,
+    PERSONA_SCHEMA_VERSION,
+    RESERVED_FALLBACK_KEYS,
+    PersonaCard,
+    SampleDialogue,
+    SpeechConstraints,
+)
 from gradsim_ai.contracts.turn import (
     MAX_ALLOWED_FACTS,
     MAX_ALLOWED_INTENTS,
@@ -60,6 +68,9 @@ __all__ = [
     "MAX_NPC_MESSAGE_TEXT_LEN",
     "MAX_PLAYER_TEXT_LEN",
     "MAX_SUBTEXT_TAGS",
+    "MIN_SAMPLE_DIALOGUES",
+    "PERSONA_SCHEMA_VERSION",
+    "RESERVED_FALLBACK_KEYS",
     "AllowedFact",
     "BadRequestError",
     "ContractModel",
@@ -72,10 +83,13 @@ __all__ = [
     "ModelOutputError",
     "NpcMessage",
     "NpcRef",
+    "PersonaCard",
     "PlayerInput",
     "ProviderConfigError",
     "ProviderContentBlocked",
     "QuotaExceededError",
+    "SampleDialogue",
+    "SpeechConstraints",
     "StateSummary",
     "TextInput",
     "TurnFlags",

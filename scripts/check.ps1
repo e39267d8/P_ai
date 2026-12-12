@@ -48,26 +48,10 @@ try {
         $global:LASTEXITCODE = 0
     }
 
-    Invoke-Step "Content JSON syntax check" {
-        $contentDir = Join-Path $RepoRoot "content"
-        if (Test-Path $contentDir) {
-            $jsonFiles = Get-ChildItem -Path $contentDir -Filter "*.json" -Recurse -File
-            foreach ($jf in $jsonFiles) {
-                try {
-                    Get-Content -Raw -Encoding UTF8 $jf.FullName | ConvertFrom-Json | Out-Null
-                } catch {
-                    Write-Host "Invalid JSON in $($jf.FullName): $_" -ForegroundColor Red
-                    $global:LASTEXITCODE = 1
-                    return
-                }
-            }
-        }
-        $global:LASTEXITCODE = 0
-    }
-
     Push-Location $AiDir
     try {
         Invoke-Step "uv sync --locked" { uv sync --locked }
+        Invoke-Step "Content schema validation" { uv run python -m gradsim_ai.apps.validate_content --content-dir ../content }
         Invoke-Step "ruff check" { uv run ruff check }
         Invoke-Step "ruff format --check" { uv run ruff format --check }
         Invoke-Step "pyright" { uv run pyright }

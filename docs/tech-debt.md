@@ -10,5 +10,7 @@
 | TD-004 | `pyright` 使用 `basic` 模式而非 `strict` 模式 | M0 简化 | 避免初期被过严类型报错阻塞节奏 | `contracts` 和 `llm_gateway` 稳定后，先对这两个模块开启 `strict` | M0 后期 | 监控中 |
 | TD-005 | 不写客户端端到端测试 | M0 简化 | M0 尚无桌面界面 | M1 客户端主流程搭建完成 | M1 | 待触发 |
 | TD-006 | 不装 `pre-commit` 框架，改用 `scripts/check.ps1` 手动执行 | 工具简化 | 避免额外工具链与静默自动改写文件 | 开发者连续 3 次提交未通过 CI 检查的代码 | 按需 | 监控中 |
-| TD-007 | 内容校验目前仅检查 JSON 语法，尚未接入业务 Schema 校验 | M0 占位 | T-04 人设卡 Schema 尚未建立 | 完成 T-04（人设卡 Schema）时同步接入 `scripts/check` | M0（T-04） | 待触发 |
+| TD-007 | 内容校验目前仅检查 JSON 语法，尚未接入业务 Schema 校验 | M0 占位 | T-04 人设卡 Schema 尚未建立 | 完成 T-04（人设卡 Schema）时同步接入 `scripts/check` | M0（T-04） | 已关闭（T-04） |
 | TD-008 | `llm_gateway` 重试尚未接入整回合总时限预算约束及 429 限流 ~1s 退避等待 | M0 简化 | T-03 仅处理单次超时与重试，429 立即重试易再次限流且总时限由编排层统一管理 | 在 T-09（`pipeline` 编排）传入剩余截止时间预算并为 429 增加 ~1s 退避 | M0（T-09） | 待触发 |
+| TD-009 | 运行时 `TurnRequest.allowed_intents ⊆ persona.intents` 校验尚未接入 | M0 分步 | T-04 仅建立静态人设卡词表，运行时大脑编排在 T-06 实现 | 完成 T-06（大脑）时在入口校验 `allowed_intents` 为人设卡 `intents` 子集 | M0（T-06） | 待触发 |
+| TD-010 | 人设卡 `mood` 尚未建立统一 `moods` 词表与交叉校验 | M0 分步 | 当前示例已出现十余种情绪命名，易与 `StateSummary.mood` 漂移 | 在 T-06/T-07 前为 `PersonaCard` 增加 `moods` 列表并校验 `sample_dialogues[].mood` 与 `StateSummary.mood` | M0（T-06） | 待触发 |

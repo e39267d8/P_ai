@@ -17,23 +17,12 @@ if git grep -nE 'sk-[A-Za-z0-9_-]{16,}' -- ':(exclude)*.lock' >/dev/null 2>&1; t
   exit 1
 fi
 
-echo "==> Content JSON syntax check"
-if [ -d "$REPO_ROOT/content" ]; then
-  python3 - "$REPO_ROOT/content" <<'PY'
-import json
-import pathlib
-import sys
-
-root = pathlib.Path(sys.argv[1])
-for path in root.rglob("*.json"):
-    with path.open("r", encoding="utf-8") as f:
-        json.load(f)
-PY
-fi
-
 cd "$AI_DIR"
 echo "==> uv sync --locked"
 uv sync --locked
+
+echo "==> Content schema validation"
+uv run python -m gradsim_ai.apps.validate_content --content-dir ../content
 
 echo "==> ruff check"
 uv run ruff check
