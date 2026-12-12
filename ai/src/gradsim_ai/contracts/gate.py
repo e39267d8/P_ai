@@ -85,6 +85,7 @@ class GateRulesConfig(ContractModel):
     """Top-level gate rules loaded from ``content/gate_rules.v1.json``."""
 
     schema_version: Literal["0.1"] = GATE_SCHEMA_VERSION
+    version: int = Field(default=1, ge=1)
     content_status: Literal["draft", "reviewed", "final"] = "draft"
     crisis_intervention: CrisisInterventionConfig
     content_safety_rules: list[RegexRule] = Field(min_length=1, max_length=30)
@@ -114,6 +115,11 @@ class GateRulesConfig(ContractModel):
                 raise ValueError(f"Duplicate gate rule_id: {rule.rule_id!r}")
             seen.add(rule.rule_id)
         return self
+
+    @property
+    def version_ref(self) -> str:
+        """Canonical content version logged in ops and meta (e.g. 'gate_rules@1')."""
+        return f"gate_rules@{self.version}"
 
     def ai_style_rule_ids(self) -> set[str]:
         """Return rule IDs that personas are allowed to exempt."""

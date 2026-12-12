@@ -1,0 +1,126 @@
+"""Tests for M0 CLI conversation lab (offline MockLLM, zero .env dependency)."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from gradsim_ai.apps.cli_lab.main import (
+    collect_api_keys,
+    load_dotenv_file,
+    run_interactive_session,
+)
+from gradsim_ai.apps.cli_lab.main import (
+    main as cli_main,
+)
+from gradsim_ai.apps.cli_lab.scenes import SCENE_PRESETS, load_persona_for_preset
+from gradsim_ai.gate import load_gate_rules
+from gradsim_ai.llm_gateway import LLMRouter, MockLLMClient, load_gateway_config
+from gradsim_ai.pipeline import TurnDependencies, load_prompt_template
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_dotenv_parser_and_api_key_collection(tmp_path: Path) -> None:
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        '# comment\nDEEPSEEK_API_KEY="from-dotenv-val"\nEMPTY_KEY=\n',
+        encoding="utf-8",
+    )
+    parsed = load_dotenv_file(dotenv)
+    assert parsed["DEEPSEEK_API_KEY"] == "from-dotenv-val"
+
+    # Process env overrides .env; missing vars reported cleanly
+    keys, missing = collect_api_keys(
+        ["DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY"],
+        dotenv_path=dotenv,
+        environ={"DEEPSEEK_API_KEY": "from-proc-env"},
+    )
+    assert keys == {"DEEPSEEK_API_KEY": "from-proc-env"}
+    assert missing == ["DASHSCOPE_API_KEY"]
+
+
+def test_cli_lab_multi_turn_commands_and_crisis_history_exclusion() -> None:
+    preset = SCENE_PRESETS["semester_goal_meeting"]
+    persona = load_persona_for_preset(REPO_ROOT / "content", preset)
+    cfg = load_gateway_config(REPO_ROOT / "config" / "models.test.json")
+
+    brain_1 = json.dumps(
+        {
+            "intent": "refuse",
+            "revealed_fact_ids": [],
+            "inner_thought": "刚进组就想降标，不行。",
+            "reply_directive": "直接拒绝；催进度",
+        },
+        ensure_ascii=False,
+    )
+    brain_2 = json.dumps(
+        {
+            "intent": "conditional_accept",
+            "revealed_fact_ids": ["f_ccf_b_ok"],
+            "inner_thought": "年底前能投一篇B类也算交差。",
+            "reply_directive": "松口B类；卡死年底截稿",
+        },
+        ensure_ascii=False,
+    )
+    mock = MockLLMClient([brain_1, "不行\n先把基线跑通", brain_2, "B类也行\n年底前必须投出去"])
+    router = LLMRouter(cfg, clients={"mock_default": mock})
+    deps = TurnDependencies(
+        router=router,
+        brain_prompt=load_prompt_template(REPO_ROOT / "prompts" / "brain_base.v1.md"),
+        mouth_prompt=load_prompt_template(REPO_ROOT / "prompts" / "mouth_base.v1.md"),
+        gate_rules=load_gate_rules(REPO_ROOT / "content" / "gate_rules.v1.json"),
+        prefill_probability=0.0,
+    )
+
+    crisis_utterance = "我真的不想活了想去跳楼"
+    scripted_inputs = iter(
+        [
+            "老师A类太难了，B类行不行？",
+            crisis_utterance,
+            "/mood calculating",
+            "那我保证年底前投出去，定成B类行吧？",
+            "/quit",
+        ]
+    )
+    outputs: list[str] = []
+
+    turns = run_interactive_session(
+        preset,
+        persona,
+        deps,
+        input_fn=lambda _prompt: next(scripted_inputs),
+        output_fn=outputs.append,
+        session_id="cli-test-session",
+    )
+
+    assert turns == 3
+    joined_out = "\n".join(outputs)
+    assert "[周明远] 不行" in joined_out
+    assert "intent=refuse" in joined_out
+    assert "intent=conditional_accept" in joined_out
+    assert "12356" in joined_out
+    assert "本轮未计入对话历史" in joined_out
+
+    # Crisis utterance MUST NOT appear in subsequent LLM turn history (client-side P0 compliance)
+    assert len(mock.calls) == 4  # 2 normal turns * (brain + mouth); crisis turn made 0 LLM calls
+    for call in mock.calls:
+        for msg in call.messages:
+            assert crisis_utterance not in msg.content
+
+
+def test_cli_main_missing_keys_in_dev_returns_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Ensure dev env without keys fails cleanly with exit code 1
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "gradsim_ai.apps.cli_lab.main.load_dotenv_file",
+        lambda _path: {},
+    )
+    code = cli_main(["--env", "dev", "--scene", "semester_goal_meeting"])
+    assert code == 1
+    captured = capsys.readouterr()
+    assert "缺少模型 API 密钥环境变量" in captured.err
