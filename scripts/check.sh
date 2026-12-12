@@ -24,6 +24,9 @@ uv sync --locked
 echo "==> Content schema validation"
 uv run python -m gradsim_ai.apps.validate_content --content-dir ../content
 
+echo "==> Eval suite & anti-contamination validation"
+uv run python -m gradsim_ai.apps.eval_loader --suites-dir eval/suites --personas-dir ../content/personas --prompts-dir ../prompts
+
 echo "==> ruff check"
 uv run ruff check
 

@@ -52,6 +52,7 @@ try {
     try {
         Invoke-Step "uv sync --locked" { uv sync --locked }
         Invoke-Step "Content schema validation" { uv run python -m gradsim_ai.apps.validate_content --content-dir ../content }
+        Invoke-Step "Eval suite & anti-contamination validation" { uv run python -m gradsim_ai.apps.eval_loader --suites-dir eval/suites --personas-dir ../content/personas --prompts-dir ../prompts }
         Invoke-Step "ruff check" { uv run ruff check }
         Invoke-Step "ruff format --check" { uv run ruff format --check }
         Invoke-Step "pyright" { uv run pyright }
