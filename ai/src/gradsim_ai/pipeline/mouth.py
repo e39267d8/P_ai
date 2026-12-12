@@ -26,7 +26,7 @@ from gradsim_ai.llm_gateway.types import ChatMessage, LLMResult, TokenUsage
 from gradsim_ai.pipeline.brain import BrainDecision
 from gradsim_ai.pipeline.prompts import PromptTemplate
 
-RECENT_NPC_HISTORY_WINDOW: Final[int] = 3
+RECENT_NPC_TURN_WINDOW: Final[int] = 3
 DEFAULT_MAX_REF_EXAMPLES: Final[int] = 3
 SPECIAL_MARKER_DELAY_MS: Final[int] = 400
 BASE_TYPING_DELAY_MS: Final[int] = 300
@@ -71,8 +71,31 @@ def _hash_unit_float(seed: str) -> float:
     return _hash_u64(seed) / float(1 << 64)
 
 
-def _recent_npc_texts(history: list[HistoryMessage]) -> list[str]:
-    return [msg.text for msg in history if msg.speaker == "npc"][-RECENT_NPC_HISTORY_WINDOW:]
+def _recent_npc_turns(
+    history: list[HistoryMessage],
+    *,
+    max_turns: int = RECENT_NPC_TURN_WINDOW,
+) -> list[list[str]]:
+    """Group consecutive NPC bubbles into turns and return the latest ``max_turns`` turns."""
+    turns: list[list[str]] = []
+    current: list[str] = []
+    for msg in history:
+        if msg.speaker == "npc":
+            current.append(msg.text)
+        elif current:
+            turns.append(current)
+            current = []
+    if current:
+        turns.append(current)
+    return turns[-max_turns:]
+
+
+def _recent_npc_texts(
+    history: list[HistoryMessage],
+    *,
+    max_turns: int = RECENT_NPC_TURN_WINDOW,
+) -> list[str]:
+    return [text for turn in _recent_npc_turns(history, max_turns=max_turns) for text in turn]
 
 
 def _estimate_delay_ms(text: str) -> int:
@@ -106,7 +129,7 @@ def build_mouth_system_prompt(persona: PersonaCard, prompt_template: PromptTempl
         "## 角色表达风格",
         f"- 姓名：{persona.display_name}（{persona.role}）",
         "- 语气标签：" + "、".join(persona.tone_tags),
-        "- 高频口癖：" + "、".join(persona.catchphrases),
+        "- 口癖（调味料：每轮最多用 1 个，最近用过的不要再用）：" + "、".join(persona.catchphrases),
         (
             f"- 气泡硬约束：最多 {constraints.max_bubbles} 条气泡，"
             f"每条最多 {constraints.max_chars_per_bubble} 字"
@@ -162,7 +185,7 @@ def select_prefill_starter(
         return None
 
     recent = _recent_npc_texts(history)
-    fresh = [s for s in starters if not any(msg.startswith(s) for msg in recent)]
+    fresh = [s for s in starters if not any(msg.startswith(s.strip()) for msg in recent)]
     pool = fresh if fresh else starters
     return pool[_hash_u64(f"{seed_key}:prefill_pick") % len(pool)]
 
@@ -350,6 +373,14 @@ def _build_mouth_user_prompt(
         "## 本轮玩家输入",
         _format_player_input(request),
     ]
+    recent_npc = _recent_npc_texts(request.history)
+    if recent_npc:
+        lines.extend(
+            [
+                "## 你最近已经说过的话（避免复读同样的开头、口癖和催促句式）",
+                "\n".join(f"  - {text}" for text in recent_npc),
+            ]
+        )
     if rewrite_hint:
         lines.extend(["## 重写修正要求（务必遵守）", rewrite_hint])
     return "\n".join(lines)

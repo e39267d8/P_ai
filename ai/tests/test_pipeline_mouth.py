@@ -343,3 +343,58 @@ def test_p2_fallback_rotation_and_mouth_error_handling() -> None:
             _make_router(mock_cfg),
             prompt,
         )
+
+
+def test_prefill_window_counts_npc_turns_and_user_prompt_lists_recent_npc_lines() -> None:
+    """Bug fix: anti-repetition spans 3 full NPC turns and frames catchphrases as seasoning."""
+    persona = _load_advisor()
+    prompt = load_prompt_template(MOUTH_PROMPT_PATH)
+
+    # 3 previous NPC turns, each with 3 bubbles (9 NPC messages total)
+    multi_bubble_history: list[dict[str, str]] = [
+        {"speaker": "player", "text": "老师好"},
+        {"speaker": "npc", "text": "不是，先别客套"},
+        {"speaker": "npc", "text": "年底 A 类记着没"},
+        {"speaker": "npc", "text": "今晚发我"},
+        {"speaker": "player", "text": "我最近很累"},
+        {"speaker": "npc", "text": "？"},
+        {"speaker": "npc", "text": "累不累先放一边"},
+        {"speaker": "npc", "text": "今晚十点发进展"},
+        {"speaker": "player", "text": "通融一下吧"},
+        {"speaker": "npc", "text": "别跟我绕，少废话"},
+        {"speaker": "npc", "text": "少一句废话多一组数据"},
+        {"speaker": "npc", "text": "再拖我换人"},
+    ]
+
+    # For 'pressure', starters are ["？", "不是，", "别跟我绕，", "图呢？"].
+    # Turns 1..3 used the first three -> only "图呢？" remains fresh across 3 turns.
+    history_models = _make_request(history=multi_bubble_history).history
+    for idx in range(10):
+        picked = select_prefill_starter(
+            persona,
+            intent="pressure",
+            history=history_models,
+            seed_key=f"turn-window-{idx}",
+            prefill_probability=1.0,
+        )
+        assert picked == "图呢？"
+
+    # System prompt frames catchphrases as seasoning (not "高频口癖")
+    # and user prompt explicitly lists recent NPC lines to avoid repeating.
+    mock = MockLLMClient(["今晚把消融表补齐"])
+    out = run_mouth(
+        _make_request(request_id="req-anti-repeat", history=multi_bubble_history),
+        persona,
+        _make_decision(intent="pressure"),
+        _make_router(mock),
+        prompt,
+        prefill_probability=0.0,
+    )
+    assert out.status == "ok"
+    sys_msg = mock.calls[0].messages[0].content
+    user_msg = mock.calls[0].messages[1].content
+    assert "高频口癖" not in sys_msg
+    assert "调味料" in sys_msg
+    assert "你最近已经说过的话" in user_msg
+    assert "今晚十点发进展" in user_msg
+    assert "不是，先别客套" in user_msg
