@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "AI service and pipeline for GradSim (研究生模拟器)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "openai>=3.67,<4",
     "pydantic>=2.14,<3",
 ]
 
@@ -41,6 +42,7 @@ addopts = "-q"
 
 [tool.importlinter]
 root_package = "gradsim_ai"
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Layered architecture"
@@ -75,3 +77,15 @@ source_modules = [
     "gradsim_ai.pipeline",
 ]
 forbidden_modules = ["gradsim_ai.apps"]
+
+[[tool.importlinter.contracts]]
+name = "Only llm_gateway may import openai SDK"
+type = "forbidden"
+source_modules = [
+    "gradsim_ai.contracts",
+    "gradsim_ai.gate",
+    "gradsim_ai.obs",
+    "gradsim_ai.pipeline",
+    "gradsim_ai.apps",
+]
+forbidden_modules = ["openai"]

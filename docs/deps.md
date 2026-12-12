@@ -7,6 +7,7 @@
 | 包名 | 锁定版本 | 所在模块 | 用途 | 不用它的替代方案 | 许可证 | PyPI 与 API 核实 | 登记日期 |
 |---|---|---|---|---|---|---|---|
 | `pydantic` | `2.14.4` | `gradsim_ai.contracts` 及全项目 | 契约数据模型、运行时校验、M1 导出 JSON Schema（ADR-001 冻结） | `dataclasses` + 手写校验（易漏边界、无自动 Schema 导出） | MIT | 是（`uv.lock` 锁定） | 2026-12-12 |
+| `openai` | `3.67.0` | 仅 `gradsim_ai.llm_gateway` | OpenAI 兼容模型接入客户端，透传 `extra_body` 与 prefill 消息体（ADR-003 冻结） | `httpx` 手写客户端与异常解析（易踩边界坑） | Apache-2.0 | 是（`uv add openai` 锁定并通过 `inspect` 核验 API） | 2026-12-12 |
 
 ## Python 开发与质量关卡依赖（`ai/pyproject.toml` `[dependency-groups].dev`）
 

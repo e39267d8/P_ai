@@ -131,6 +131,28 @@ class InvariantError(GradSimError):
         super().__init__(ErrorCode.INTERNAL, message, details=details)
 
 
+class ProviderConfigError(InvariantError):
+    """Raised on upstream 401/403/insufficient balance (ops/config fault, not caller's)."""
+
+
+class ProviderContentBlocked(Exception):
+    """Signal raised when upstream provider blocks a turn due to content moderation.
+
+    Per contract v0.1, content moderation is not an error code; ``pipeline`` catches this
+    signal, degrades gracefully, and sets ``flags.content_blocked = True``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        provider_code: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message: Final[str] = message
+        self.provider_code: Final[str | None] = provider_code
+
+
 class ErrorResponse(ContractModel):
     """Structured error payload returned at the pipeline or service boundary."""
 

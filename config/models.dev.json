@@ -1,0 +1,49 @@
+{
+  "env": "dev",
+  "providers": {
+    "deepseek_beta": {
+      "kind": "openai_compatible",
+      "base_url": "https://api.deepseek.com/beta",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "prefill_mode": "deepseek_prefix",
+      "content_block_codes": ["content_exists_risk", "data_inspection_failed"],
+      "insufficient_balance_codes": ["insufficient_balance"]
+    },
+    "dashscope": {
+      "kind": "openai_compatible",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "api_key_env": "DASHSCOPE_API_KEY",
+      "prefill_mode": "dashscope_partial",
+      "content_block_codes": ["DataInspectionFailed"],
+      "insufficient_balance_codes": ["Arrearage"]
+    }
+  },
+  "routes": {
+    "brain": {
+      "provider": "deepseek_beta",
+      "model": "deepseek-chat",
+      "timeout_s": 8.0,
+      "max_retries": 1,
+      "temperature": 0.3,
+      "max_tokens": 512,
+      "pricing": {
+        "input_per_1m": 2.0,
+        "output_per_1m": 8.0,
+        "cached_input_per_1m": 0.5
+      }
+    },
+    "mouth": {
+      "provider": "deepseek_beta",
+      "model": "deepseek-chat",
+      "timeout_s": 6.0,
+      "max_retries": 1,
+      "temperature": 0.85,
+      "max_tokens": 256,
+      "pricing": {
+        "input_per_1m": 2.0,
+        "output_per_1m": 8.0,
+        "cached_input_per_1m": 0.5
+      }
+    }
+  }
+}
