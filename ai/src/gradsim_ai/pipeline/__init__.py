@@ -11,6 +11,7 @@ from gradsim_ai.pipeline.brain import (
     run_brain,
     select_safe_fallback_intent,
 )
+from gradsim_ai.pipeline.gated_mouth import run_gated_mouth
 from gradsim_ai.pipeline.mouth import (
     MouthOutput,
     build_mouth_system_prompt,
@@ -35,6 +36,7 @@ __all__ = [
     "load_prompt_template",
     "parse_and_validate_brain_output",
     "run_brain",
+    "run_gated_mouth",
     "run_mouth",
     "select_fallback_line",
     "select_prefill_starter",

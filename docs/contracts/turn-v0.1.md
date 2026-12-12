@@ -21,6 +21,7 @@
 - **输出**：`TurnResponse`（成功或降级）或 `ErrorResponse`（异常边界返回）
   - `TurnResponse`: `{ contract_version: "0.1", request_id, status: "ok"|"degraded", intent, revealed_fact_ids, messages: 1..10 条, flags: { crisis_detected, content_blocked }, meta: { prompt_versions, models, latency_ms } }`
   - **降级状态硬规则**：当 `status == "degraded"` 时，**调用方严禁应用 `intent` 对应的任何游戏状态或数值变化**；此时 `intent` 仅用于挑选降级兜底台词，且 `revealed_fact_ids` 必为空。
+  - **危机干预独立呈现硬规则**：当 `flags.crisis_detected == True` 时，调用方（M0 `cli_lab` / M1 桌面端）**必须以独立系统弹窗或系统暂停区块展示求助文案，严禁写入 NPC 原聊天对话框或后续对话 `history`**，避免出戏与上下文污染。
   - `ErrorResponse`: `{ contract_version: "0.1", request_id: str | None, status: "error", error_code, message, retryable }`
 - **错误码与可重试性（固定推导表）**：
   - `BAD_REQUEST`：不可重试（调用方输入或超限错误）

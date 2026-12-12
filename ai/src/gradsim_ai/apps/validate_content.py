@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from gradsim_ai.contracts.gate import GateRulesConfig
 from gradsim_ai.contracts.persona import PersonaCard
 
 
@@ -27,7 +28,21 @@ def validate_content_dir(content_dir: Path) -> list[str]:
         except (OSError, json.JSONDecodeError) as exc:
             errors.append(f"{json_path}: invalid JSON ({exc})")
 
-    # 2. Enforce PersonaCard schema, filename convention, and unique persona_ref.
+    # 2. Validate gate rules config if present.
+    gate_rules_path = content_dir / "gate_rules.v1.json"
+    gate_rules: GateRulesConfig | None = None
+    if gate_rules_path.exists():
+        try:
+            gate_raw = json.loads(gate_rules_path.read_text(encoding="utf-8"))
+            gate_rules = GateRulesConfig.model_validate(gate_raw)
+        except (OSError, json.JSONDecodeError):
+            pass
+        except ValidationError as exc:
+            for item in exc.errors(include_url=False):
+                loc = ".".join(str(part) for part in item["loc"]) or "<root>"
+                errors.append(f"{gate_rules_path}: [{loc}] {item['msg']}")
+
+    # 3. Enforce PersonaCard schema, filename convention, unique persona_ref, and safe exemptions.
     personas_dir = content_dir / "personas"
     seen_refs: dict[str, Path] = {}
     if personas_dir.exists():
@@ -59,6 +74,21 @@ def validate_content_dir(content_dir: Path) -> list[str]:
                 )
             else:
                 seen_refs[card.persona_ref] = persona_path
+
+            if gate_rules is not None and card.speech_constraints.exempt_gate_rules:
+                non_exemptable = gate_rules.non_exemptable_rule_ids()
+                valid_ai_rules = gate_rules.ai_style_rule_ids()
+                for rule_id in card.speech_constraints.exempt_gate_rules:
+                    if rule_id in non_exemptable:
+                        errors.append(
+                            f"{persona_path}: exempt_gate_rules cannot exempt P0 safety/crisis "
+                            f"rule {rule_id!r}"
+                        )
+                    elif rule_id not in valid_ai_rules:
+                        errors.append(
+                            f"{persona_path}: exempt_gate_rules references unknown ai_style "
+                            f"rule {rule_id!r}"
+                        )
 
     return errors
 

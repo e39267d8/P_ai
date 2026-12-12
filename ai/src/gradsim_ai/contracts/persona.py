@@ -55,11 +55,12 @@ def _validate_string_list(
 
 
 class SpeechConstraints(ContractModel):
-    """Per-persona bubble length, burst count, and forbidden phrase limits."""
+    """Per-persona bubble length, burst count, forbidden phrases, and gate exemptions."""
 
     max_chars_per_bubble: int = Field(ge=10, le=MAX_BUBBLE_LEN)
     max_bubbles: int = Field(ge=1, le=6)
     forbidden_phrases: list[str] = Field(default_factory=list, max_length=30)
+    exempt_gate_rules: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator("forbidden_phrases")
     @classmethod
@@ -69,6 +70,17 @@ class SpeechConstraints(ContractModel):
             field_name="forbidden_phrases",
             max_item_len=MAX_PHRASE_LEN,
             unique=True,
+        )
+
+    @field_validator("exempt_gate_rules")
+    @classmethod
+    def _check_exempt_gate_rules(cls, value: list[str]) -> list[str]:
+        return _validate_string_list(
+            value,
+            field_name="exempt_gate_rules",
+            max_item_len=MAX_INTENT_LEN,
+            unique=True,
+            snake_case=True,
         )
 
 

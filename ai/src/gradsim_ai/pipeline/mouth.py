@@ -49,6 +49,8 @@ class MouthOutput(BaseModel):
     prefill_used: str | None = None
     prefill_applied: bool = False
     truncated: bool = False
+    rewritten: bool = False
+    gate_hits: list[str] = Field(default_factory=list)
     content_blocked: bool = False
     degrade_reason: str | None = None
     error_code: ErrorCode | None = None
