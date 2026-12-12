@@ -19,7 +19,7 @@ function Invoke-Step {
 Push-Location $RepoRoot
 try {
     Invoke-Step "Secret check (.env tracked or sk- key pattern)" {
-        $trackedEnv = git ls-files | Where-Object { $_ -match '(^|/)\.env($|\.)' -and $_ -notmatch '\.env\.example$' }
+        $trackedEnv = git -c core.quotepath=false ls-files | Where-Object { $_ -match '(^|/)\.env($|\.)' -and $_ -notmatch '\.env\.example$' }
         if ($trackedEnv) {
             Write-Host "Found tracked .env file(s):" -ForegroundColor Red
             $trackedEnv | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
@@ -27,13 +27,13 @@ try {
             return
         }
 
-        $trackedFiles = git ls-files | Where-Object {
+        $trackedFiles = git -c core.quotepath=false ls-files | Where-Object {
             $_ -notmatch '\.(lock|png|jpg|jpeg|gif|ico|pdf)$'
         }
         $secretMatches = @()
         foreach ($file in $trackedFiles) {
-            if (Test-Path $file -PathType Leaf) {
-                $hits = Select-String -Path $file -Pattern 'sk-[A-Za-z0-9_-]{16,}' -AllMatches
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+                $hits = Select-String -LiteralPath $file -Pattern 'sk-[A-Za-z0-9_-]{16,}' -AllMatches
                 if ($hits) {
                     $secretMatches += $hits
                 }

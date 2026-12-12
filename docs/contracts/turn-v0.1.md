@@ -1,0 +1,35 @@
+# 契约：对话回合接口 v0.1
+
+- **状态**：已冻结 🔒（M0 结束时复审）
+- **职责**：给定 NPC、场景状态、允许意图、事实白名单和玩家输入，返回 NPC 选择的意图和要发出的消息。**不修改任何游戏状态，不输出任何数值（ADR-002）。**
+- **调用方 → 被调用方**：M0：`cli_lab` → `pipeline.run_turn()`；M1 起：`desktop` → `ai-service`。
+- **传输方式**：M0 为进程内调用；M1 起为 HTTP + JSON。
+- **单一真相源**：Python 侧 `ai/src/gradsim_ai/contracts/` 中的 pydantic 模型（M1 起导出 JSON Schema 自动生成 TS 类型）。
+- **输入**：`TurnRequest`
+  - `contract_version`: `"0.1"`
+  - `request_id`: 非空字符串（≤128）
+  - `session_id`: 非空字符串（≤128）
+  - `scene`: 非空字符串（≤64）
+  - `npc`: `{ npc_id, persona_ref }`
+  - `state_summary`: `{ day >= 1, semester >= 1, mood, player_attrs: dict[snake_case, int], relation: dict[snake_case, int] }`
+  - `allowed_intents`: 非空无重复列表（1~20 项）
+  - `allowed_facts`: 列表（0~50 项，`fact_id` 不重复）
+  - `history`: 列表（0~40 条，每条 ≤1000 字）
+  - `player_input`: 判别联合（`discriminator="kind"`）：
+    - `TextInput`: `{ kind: "text", text: 1..500 字 }`
+    - `ForwardInput`: `{ kind: "forward", item_type: "chat"|"email"|"paper"|"experiment", item_id, text: 1..2000 字, subtext_tags: 0..20 项, comment?: 1..500 字 }`
+- **输出**：`TurnResponse`（成功或降级）或 `ErrorResponse`（异常边界返回）
+  - `TurnResponse`: `{ contract_version: "0.1", request_id, status: "ok"|"degraded", intent, revealed_fact_ids, messages: 1..10 条, flags: { crisis_detected, content_blocked }, meta: { prompt_versions, models, latency_ms } }`
+  - `ErrorResponse`: `{ contract_version: "0.1", request_id: str | None, status: "error", error_code, message, retryable }`
+- **错误码与可重试性（固定推导表）**：
+  - `BAD_REQUEST`：不可重试（调用方输入或超限错误）
+  - `AI_TIMEOUT`：可重试（上游超时）
+  - `AI_UPSTREAM_ERROR`：可重试（上游 5xx 或限流）
+  - `AI_OUTPUT_INVALID`：不可重试（模型输出重试后仍不合规、意图越界或泄露事实）
+  - `QUOTA_EXCEEDED`：不可重试（额度用完，M1 起）
+  - `INTERNAL`：不可重试（内部不变量错误）
+  - 注：内容拦截与危机识别不算错误，通过 `status="ok"` + `flags` 返回。
+- **超时与重试**：大脑 8s、嘴巴 6s、整体 20s（配置可调）；上游超时/5xx 最多重试 1 次；大脑输出不合规带错误提示重生成 1 次，仍失败则降级。
+- **幂等**：M0 不做；M1 起按 `request_id` 缓存 10 分钟内响应。
+- **版本兼容**：所有契约模型启用 `extra="forbid"`，禁止未定义字段静默通过。因此 **M1 部署升级必须先升级服务端，再升级客户端**；破坏性修改或新增必填字段需升契约版本号并写 ADR（如 T-11 调整 `ForwardInput` 字段时升至 `0.2`）。
+- **测试点**：见 `ai/tests/test_contracts.py`（合法/非法 schema、长度上限、全错误码 `retryable`、意图/事实白名单、降级与安全标志）。
