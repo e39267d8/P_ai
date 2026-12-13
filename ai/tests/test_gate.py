@@ -35,7 +35,7 @@ def _load_advisor() -> PersonaCard:
 def _make_request(player_text: str, *, request_id: str = "req-gate-01") -> TurnRequest:
     return parse_turn_request(
         {
-            "contract_version": "0.1",
+            "contract_version": "0.2",
             "request_id": request_id,
             "session_id": "save-001",
             "scene": "wechat_private",
@@ -58,6 +58,7 @@ def _make_request(player_text: str, *, request_id: str = "req-gate-01") -> TurnR
 def _make_decision(intent: str = "refuse") -> BrainDecision:
     return BrainDecision(
         status="ok",
+        player_move="bargain",
         intent=intent,
         revealed_fact_ids=[],
         inner_thought="别跟我绕，先交图。",

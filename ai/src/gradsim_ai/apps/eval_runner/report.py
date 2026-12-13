@@ -129,6 +129,37 @@ def render_markdown_report(report: SuiteEvalReport, suite: EvalSuite) -> str:
                 f"同题跨轮 **{st.intra_case_starter_repeat_rate * 100:.1f}%** | "
                 f"{_escape_md_cell(top_st_str)} |"
             ),
+        ]
+    )
+
+    pm = report.player_move_metrics
+    if pm is not None and pm.labeled_turns > 0:
+        lines.extend(
+            [
+                "",
+                "## 3.5 感知标签准确率（ADR-008 第 14.2 节）",
+                "",
+                (
+                    f"- 总体准确率：**{pm.matched_turns} / {pm.labeled_turns}** "
+                    f"({pm.accuracy * 100:.1f}%)"
+                ),
+                "",
+                "| 标签（expected） | 命中 / 总数 | 准确率 |",
+                "|---|---|---|",
+            ]
+        )
+        for tag, stats in pm.per_tag.items():
+            lines.append(
+                f"| `{tag}` | {stats.matched} / {stats.total} | {stats.accuracy * 100:.1f}% |"
+            )
+        if pm.mismatches:
+            lines.append("")
+            lines.append("**错判明细**：")
+            for item in pm.mismatches:
+                lines.append(f"- `{item}`")
+
+    lines.extend(
+        [
             "",
             "## 4. 逐题完整对话轨迹与大脑/嘴巴并排核对",
             "",
@@ -151,8 +182,14 @@ def render_markdown_report(report: SuiteEvalReport, suite: EvalSuite) -> str:
             facts_str = (
                 ", ".join(tr.response.revealed_fact_ids) if tr.response.revealed_fact_ids else "[]"
             )
+            move_part = f"move: `{tr.response.player_move}`"
+            if tr.expected_player_move is not None:
+                match_mark = "✓" if tr.response.player_move == tr.expected_player_move else "✗"
+                move_part += f" (exp: `{tr.expected_player_move}` {match_mark})"
+            offer_part = f"<br>offer: `{tr.response.offer_id}`" if tr.response.offer_id else ""
             brain_col = (
-                f"`{tr.response.intent}`<br>facts: `{facts_str}`<br>status: `{tr.response.status}`"
+                f"`{tr.response.intent}`<br>{move_part}{offer_part}<br>"
+                f"facts: `{facts_str}`<br>status: `{tr.response.status}`"
             )
             bubbles_col = "<br>".join(
                 f"{idx}. {_escape_md_cell(m.text)}"

@@ -49,7 +49,9 @@ def test_cli_lab_multi_turn_commands_and_crisis_history_exclusion() -> None:
 
     brain_1 = json.dumps(
         {
+            "player_move": "bargain",
             "intent": "refuse",
+            "offer_id": None,
             "revealed_fact_ids": [],
             "inner_thought": "刚进组就想降标，不行。",
             "reply_directive": "直接拒绝；催进度",
@@ -58,7 +60,9 @@ def test_cli_lab_multi_turn_commands_and_crisis_history_exclusion() -> None:
     )
     brain_2 = json.dumps(
         {
+            "player_move": "commit",
             "intent": "conditional_accept",
+            "offer_id": None,
             "revealed_fact_ids": ["f_ccf_b_ok"],
             "inner_thought": "年底前能投一篇B类也算交差。",
             "reply_directive": "松口B类；卡死年底截稿",
@@ -69,7 +73,7 @@ def test_cli_lab_multi_turn_commands_and_crisis_history_exclusion() -> None:
     router = LLMRouter(cfg, clients={"mock_default": mock})
     deps = TurnDependencies(
         router=router,
-        brain_prompt=load_prompt_template(REPO_ROOT / "prompts" / "brain_base.v1.md"),
+        brain_prompt=load_prompt_template(REPO_ROOT / "prompts" / "brain_base.v2.md"),
         mouth_prompt=load_prompt_template(REPO_ROOT / "prompts" / "mouth_base.v1.md"),
         gate_rules=load_gate_rules(REPO_ROOT / "content" / "gate_rules.v1.json"),
         prefill_probability=0.0,
@@ -144,7 +148,9 @@ def test_t10b_feedback_bad_and_fix_persist_exclude_crisis_and_respect_toggle(
 
     brain_json = json.dumps(
         {
+            "player_move": "plea",
             "intent": "pressure",
+            "offer_id": None,
             "revealed_fact_ids": [],
             "inner_thought": "催进度。",
             "reply_directive": "催他交数据",
@@ -154,7 +160,7 @@ def test_t10b_feedback_bad_and_fix_persist_exclude_crisis_and_respect_toggle(
     mock = MockLLMClient([brain_json, "？\n今晚十点进展照发"])
     deps = TurnDependencies(
         router=LLMRouter(cfg, clients={"mock_default": mock}),
-        brain_prompt=load_prompt_template(REPO_ROOT / "prompts" / "brain_base.v1.md"),
+        brain_prompt=load_prompt_template(REPO_ROOT / "prompts" / "brain_base.v2.md"),
         mouth_prompt=load_prompt_template(REPO_ROOT / "prompts" / "mouth_base.v1.md"),
         gate_rules=load_gate_rules(REPO_ROOT / "content" / "gate_rules.v1.json"),
         prefill_probability=0.0,

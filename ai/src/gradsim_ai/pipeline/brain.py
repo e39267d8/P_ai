@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import Final, Literal
+from typing import Final, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -14,7 +14,13 @@ from gradsim_ai.contracts.errors import (
     UpstreamError,
 )
 from gradsim_ai.contracts.persona import PersonaCard
-from gradsim_ai.contracts.turn import ForwardInput, TextInput, TurnRequest
+from gradsim_ai.contracts.turn import (
+    PLAYER_MOVES,
+    ForwardInput,
+    PlayerMove,
+    TextInput,
+    TurnRequest,
+)
 from gradsim_ai.llm_gateway.client import RouteCompleter
 from gradsim_ai.llm_gateway.types import ChatMessage, LLMResult, TokenUsage
 from gradsim_ai.pipeline.prompts import PromptTemplate
@@ -30,6 +36,7 @@ NEUTRAL_FALLBACK_INTENTS: Final[tuple[str, ...]] = (
     "refuse",
     "harsh_truth",
     "pressure",
+    "redirect_to_negotiation",
 )
 
 _JSON_FENCE_RE: Final[re.Pattern[str]] = re.compile(
@@ -39,7 +46,7 @@ _JSON_FENCE_RE: Final[re.Pattern[str]] = re.compile(
 
 
 class BrainRawOutput(BaseModel):
-    """Schema for parsing raw LLM brain JSON.
+    """Schema for parsing raw LLM brain JSON (contract v0.2).
 
     Uses ``extra="ignore"`` (NOT ``ContractModel``) so harmless extra keys emitted
     by an LLM do not trigger unnecessary paid regeneration attempts.
@@ -47,7 +54,9 @@ class BrainRawOutput(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
+    player_move: str = Field(min_length=1, max_length=64)
     intent: str = Field(min_length=1, max_length=64)
+    offer_id: str | None = None
     revealed_fact_ids: list[str] = Field(default_factory=list)
     inner_thought: str = Field(min_length=1, max_length=MAX_INNER_THOUGHT_LEN)
     reply_directive: str = Field(min_length=1, max_length=MAX_REPLY_DIRECTIVE_LEN)
@@ -59,7 +68,9 @@ class BrainDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["ok", "degraded"]
+    player_move: PlayerMove | None = None
     intent: str = Field(min_length=1, max_length=64)
+    offer_id: str | None = None
     revealed_fact_ids: list[str] = Field(default_factory=list)
     inner_thought: str
     reply_directive: str
@@ -161,6 +172,7 @@ def _build_user_context(request: TurnRequest) -> str:
     intents_json = json.dumps(request.allowed_intents, ensure_ascii=False)
     lines = [
         f"场景：{request.scene}",
+        f"对话模式：{request.mode}",
         f"时间：第 {state.semester} 学期 第 {state.day} 天",
         f"NPC 当前情绪：{state.mood}",
         f"玩家属性：{json.dumps(state.player_attrs, ensure_ascii=False)}",
@@ -168,11 +180,82 @@ def _build_user_context(request: TurnRequest) -> str:
         f"本轮允许意图（allowed_intents）：{intents_json}",
         "本轮允许透露事实（allowed_facts）：",
         facts_block,
-        "近期对话历史：",
-        history_block,
-        "本轮玩家输入：",
-        _format_player_input(request),
     ]
+    if request.already_revealed_fact_ids:
+        lines.append(
+            "前序回合已透露事实（already_revealed_fact_ids，勿当作新消息复读）："
+            + json.dumps(request.already_revealed_fact_ids, ensure_ascii=False)
+        )
+    if request.mode == "negotiation" and request.negotiation is not None:
+        neg = request.negotiation
+        lines.extend(
+            [
+                "## 当前博弈局势（negotiation）",
+                f"- 议题（{neg.issue_id}）：{neg.issue_summary}",
+                f"- 玩家诉求（{neg.player_ask_id}）：{neg.player_ask_text}",
+                f"- 当前松动档位（persuasion_band）：{neg.persuasion_band}",
+                f"- 回合进度：第 {neg.round_index} / {neg.max_rounds} 轮",
+            ]
+        )
+        if neg.played_chips:
+            lines.append("- 本回合玩家打出的筹码（结构化真实状态）：")
+            for chip in neg.played_chips:
+                lines.append(f"  - [{chip.chip_id}] {chip.label}：{chip.summary}")
+        if neg.prior_chip_labels:
+            lines.append("- 本场已打出过的筹码：" + "、".join(neg.prior_chip_labels))
+        if request.allowed_offers:
+            lines.append("- 本轮允许提出的已解锁方案（allowed_offers）：")
+            for offer in request.allowed_offers:
+                lines.append(f"  - {offer.offer_id}: {offer.text}")
+        else:
+            lines.append(
+                "- 本轮允许提出的已解锁方案（allowed_offers）：（无，offer_id 必须为 null）"
+            )
+    else:
+        lines.append(
+            "本轮模式为日常聊天（chat），offer_id 必须为 null，严禁许下改变硬性要求的承诺。"
+        )
+
+    if request.npc_context is not None:
+        ctx = request.npc_context
+        ctx_lines: list[str] = []
+        if ctx.current_agenda:
+            ctx_lines.append(f"- 当前在忙的事（current_agenda）：{ctx.current_agenda}")
+        if ctx.patience_band:
+            ctx_lines.append(f"- 当前耐心档位（patience_band）：{ctx.patience_band}")
+        if ctx.energy_band:
+            ctx_lines.append(f"- 当前精力档位（energy_band）：{ctx.energy_band}")
+        if ctx.core_memories:
+            ctx_lines.append("- 核心记忆：" + "；".join(ctx.core_memories))
+        if ctx.retrieved_memories:
+            ctx_lines.append("- 相关事件记忆：" + "；".join(ctx.retrieved_memories))
+        if ctx.reflections:
+            ctx_lines.append("- 对玩家的近期总体印象：" + "；".join(ctx.reflections))
+        if ctx.self_canon:
+            ctx_lines.append("- 角色此前自述设定（避免前后矛盾）：" + "；".join(ctx.self_canon))
+        if ctx.bible_topic_chunks:
+            ctx_lines.append("- 当前话题相关背景片段：")
+            for chunk in ctx.bible_topic_chunks:
+                ctx_lines.append(f"  - [{chunk.topic}] {chunk.content}")
+        if ctx_lines:
+            lines.append("## NPC 动态上下文")
+            lines.extend(ctx_lines)
+
+    if request.attachments:
+        lines.append("## 本轮玩家提交的结构化附件（attachments）")
+        for att in request.attachments:
+            lines.append(f"  - [{att.kind}] {att.title}：{att.summary}")
+    else:
+        lines.append("本轮玩家提交的结构化附件（attachments）：（无）")
+
+    lines.extend(
+        [
+            "近期对话历史：",
+            history_block,
+            "本轮玩家输入：",
+            _format_player_input(request),
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -197,7 +280,7 @@ def parse_and_validate_brain_output(
     raw_text: str,
     request: TurnRequest,
 ) -> BrainRawOutput:
-    """Parse raw brain JSON and enforce intent and fact whitelists."""
+    """Parse raw brain JSON and enforce player_move, intent, offer_id, and fact whitelists."""
     data = extract_json_object(raw_text)
     try:
         parsed = BrainRawOutput.model_validate(data)
@@ -208,10 +291,31 @@ def parse_and_validate_brain_output(
             f"Brain JSON failed schema validation at {loc}: {first_err['msg']}"
         ) from exc
 
+    if parsed.player_move not in PLAYER_MOVES:
+        raise ModelOutputError(
+            f"player_move {parsed.player_move!r} is not in allowed enum {list(PLAYER_MOVES)}"
+        )
+
     if parsed.intent not in request.allowed_intents:
         raise ModelOutputError(
             f"Intent {parsed.intent!r} is not in allowed_intents {request.allowed_intents}"
         )
+
+    normalized_offer = parsed.offer_id.strip() if isinstance(parsed.offer_id, str) else None
+    if not normalized_offer or normalized_offer.lower() == "null":
+        normalized_offer = None
+
+    if normalized_offer is not None:
+        if request.mode != "negotiation":
+            raise ModelOutputError(
+                f"offer_id {normalized_offer!r} is forbidden when mode={request.mode!r}; "
+                "must be null"
+            )
+        allowed_offer_ids = [offer.offer_id for offer in request.allowed_offers]
+        if normalized_offer not in allowed_offer_ids:
+            raise ModelOutputError(
+                f"offer_id {normalized_offer!r} is not in allowed_offers {allowed_offer_ids}"
+            )
 
     allowed_fact_ids = {fact.fact_id for fact in request.allowed_facts}
     leaked_facts = [fid for fid in parsed.revealed_fact_ids if fid not in allowed_fact_ids]
@@ -221,9 +325,12 @@ def parse_and_validate_brain_output(
         )
 
     deduped_facts = list(dict.fromkeys(parsed.revealed_fact_ids))
+    updates: dict[str, object] = {}
     if deduped_facts != parsed.revealed_fact_ids:
-        return parsed.model_copy(update={"revealed_fact_ids": deduped_facts})
-    return parsed
+        updates["revealed_fact_ids"] = deduped_facts
+    if normalized_offer != parsed.offer_id:
+        updates["offer_id"] = normalized_offer
+    return parsed.model_copy(update=updates) if updates else parsed
 
 
 def _merge_usage(acc: TokenUsage, delta: TokenUsage) -> TokenUsage:
@@ -251,7 +358,9 @@ def _make_degraded_decision(
     fallback_intent = select_safe_fallback_intent(request, persona)
     return BrainDecision(
         status="degraded",
+        player_move=None,
         intent=fallback_intent,
+        offer_id=None,
         revealed_fact_ids=[],
         inner_thought="状态异常，先按保守方式回应。",
         reply_directive="按兜底台词回应；不让步；不透露事实",
@@ -351,7 +460,10 @@ def run_brain(
                         content=(
                             f"上一条 JSON 输出不合规：{exc.message}。"
                             "请严格按要求重新输出唯一一个合法 JSON 对象，"
+                            "player_move 必须是 14 项枚举之一，"
                             "intent 必须在 allowed_intents 内，"
+                            "offer_id 仅在 mode=negotiation 且命中 allowed_offers "
+                            "时填写否则为 null，"
                             "revealed_fact_ids 必须在 allowed_facts 内，"
                             "reply_directive 不超过 60 字且用分号关键词。"
                         ),
@@ -374,7 +486,9 @@ def run_brain(
 
         return BrainDecision(
             status="ok",
+            player_move=cast(PlayerMove, parsed.player_move),
             intent=parsed.intent,
+            offer_id=parsed.offer_id,
             revealed_fact_ids=parsed.revealed_fact_ids,
             inner_thought=parsed.inner_thought,
             reply_directive=parsed.reply_directive,

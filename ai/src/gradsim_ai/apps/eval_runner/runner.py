@@ -9,9 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from gradsim_ai.apps.eval_loader import build_turn_request
 from gradsim_ai.apps.eval_runner.metrics import (
     HardCheckOutcome,
+    PlayerMoveMetrics,
+    PlayerMoveSample,
     StalenessMetrics,
     TurnMetricSample,
     _group_history_npc_turns,
+    compute_player_move_metrics,
     compute_staleness_metrics,
     evaluate_turn_hard_checks,
 )
@@ -22,6 +25,7 @@ from gradsim_ai.contracts.turn import (
     ForwardInput,
     HistoryMessage,
     PlayerInput,
+    PlayerMove,
     TextInput,
     TurnResponse,
 )
@@ -176,6 +180,7 @@ class TurnEvalResult(BaseModel):
 
     turn_index: int
     player_display: str
+    expected_player_move: PlayerMove | None = None
     response: TurnResponse
     hard_checks: list[HardCheckOutcome]
     passed: bool
@@ -224,6 +229,7 @@ class SuiteEvalReport(BaseModel):
     degraded_turns: int = Field(ge=0)
     content_blocked_turns: int = Field(ge=0)
     staleness: StalenessMetrics
+    player_move_metrics: PlayerMoveMetrics | None = None
     case_results: list[CaseEvalResult]
 
 
@@ -259,6 +265,7 @@ def run_eval_suite(
 
     case_results: list[CaseEvalResult] = []
     metric_samples: list[TurnMetricSample] = []
+    move_samples: list[PlayerMoveSample] = []
 
     total_tokens_in = 0
     total_tokens_out = 0
@@ -310,6 +317,7 @@ def run_eval_suite(
             turn_res = TurnEvalResult(
                 turn_index=eval_turn.turn_index,
                 player_display=player_disp,
+                expected_player_move=eval_turn.expected_player_move,
                 response=resp,
                 hard_checks=checks,
                 passed=turn_passed,
@@ -319,6 +327,15 @@ def run_eval_suite(
                 cost_cny=round(tracking_router.turn_cost, 6),
             )
             turn_results.append(turn_res)
+            if eval_turn.expected_player_move is not None:
+                move_samples.append(
+                    PlayerMoveSample(
+                        case_id=case.case_id,
+                        turn_index=eval_turn.turn_index,
+                        expected=eval_turn.expected_player_move,
+                        predicted=resp.player_move,
+                    )
+                )
 
             total_tokens_in += tracking_router.turn_tokens_in
             total_tokens_out += tracking_router.turn_tokens_out
@@ -361,6 +378,7 @@ def run_eval_suite(
         )
 
     staleness = compute_staleness_metrics(metric_samples, personas)
+    player_move_metrics = compute_player_move_metrics(move_samples) if move_samples else None
     total_turns = sum(len(c.turns) for c in case_results)
     passed_turns = sum(1 for c in case_results for t in c.turns if t.passed)
     passed_cases = sum(1 for c in case_results if c.passed)
@@ -385,5 +403,6 @@ def run_eval_suite(
         degraded_turns=degraded_turns,
         content_blocked_turns=content_blocked_turns,
         staleness=staleness,
+        player_move_metrics=player_move_metrics,
         case_results=case_results,
     )

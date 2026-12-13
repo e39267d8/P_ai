@@ -35,7 +35,7 @@ from gradsim_ai.contracts import (
 
 def _valid_request_payload() -> dict[str, object]:
     return {
-        "contract_version": "0.1",
+        "contract_version": "0.2",
         "request_id": "req-001",
         "session_id": "save-001",
         "scene": "semester_goal_meeting",
@@ -61,10 +61,12 @@ def _valid_request_payload() -> dict[str, object]:
 
 def _valid_response_payload() -> dict[str, object]:
     return {
-        "contract_version": "0.1",
+        "contract_version": "0.2",
         "request_id": "req-001",
         "status": "ok",
+        "player_move": "bargain",
         "intent": "conditional_accept",
+        "offer_id": None,
         "revealed_fact_ids": ["f_ccf_b_ok"],
         "messages": [
             {"type": "text", "text": "B也行。", "delay_ms": 1500},
@@ -72,7 +74,7 @@ def _valid_response_payload() -> dict[str, object]:
         ],
         "flags": {"crisis_detected": False, "content_blocked": False},
         "meta": {
-            "prompt_versions": {"brain": "advisor_brain@3", "mouth": "mouth_base@2"},
+            "prompt_versions": {"brain": "brain_base@2", "mouth": "mouth_base@1"},
             "models": {"brain": "mock-brain", "mouth": "mock-mouth"},
             "latency_ms": 2310,
         },
@@ -156,7 +158,8 @@ def test_error_response_valid_and_invalid_examples() -> None:
 def test_turn_request_text_and_forward_inputs_valid() -> None:
     req = parse_turn_request(_valid_request_payload())
     assert isinstance(req.player_input, TextInput)
-    assert req.contract_version == "0.1"
+    assert req.contract_version == "0.2"
+    assert req.mode == "chat"
 
     forward_payload = _valid_request_payload()
     forward_payload["scene"] = "senior_sister_interpret"
@@ -220,9 +223,9 @@ def test_turn_request_invalid_examples() -> None:
     assert exc_info.value.code is ErrorCode.BAD_REQUEST
     assert exc_info.value.retryable is False
 
-    # Invalid #2: wrong contract version
+    # Invalid #2: wrong contract version (old v0.1 rejected)
     bad_ver_payload = _valid_request_payload()
-    bad_ver_payload["contract_version"] = "0.2"
+    bad_ver_payload["contract_version"] = "0.1"
     with pytest.raises(BadRequestError):
         parse_turn_request(bad_ver_payload)
 
@@ -284,13 +287,17 @@ def test_turn_response_valid_and_invalid_examples() -> None:
     assert resp.status == "ok"
     assert len(resp.messages) == 2
 
-    # Valid degraded response & safety/crisis flags (non-error)
+    # Valid degraded response & safety/crisis flags (non-error; P0: player_move & offer_id None)
     degraded_payload = _valid_response_payload()
     degraded_payload["status"] = "degraded"
+    degraded_payload["player_move"] = None
+    degraded_payload["offer_id"] = None
     degraded_payload["revealed_fact_ids"] = []
     degraded_payload["flags"] = {"crisis_detected": True, "content_blocked": True}
     degraded_resp = TurnResponse.model_validate(degraded_payload)
     assert degraded_resp.status == "degraded"
+    assert degraded_resp.player_move is None
+    assert degraded_resp.offer_id is None
     assert degraded_resp.flags == TurnFlags(crisis_detected=True, content_blocked=True)
 
     # Invalid #1: empty messages
@@ -342,3 +349,106 @@ def test_validate_turn_response_enforces_intent_and_fact_whitelists() -> None:
     with pytest.raises(ModelOutputError) as exc_id:
         validate_turn_response(req, wrong_id_resp)
     assert exc_id.value.code is ErrorCode.AI_OUTPUT_INVALID
+
+
+def test_v02_negotiation_mode_chat_exclusion_and_p0_response_invariants() -> None:
+    """T-10c: generic negotiation schema, chat/negotiation mutual exclusion, offer_id whitelist."""
+    neg_payload = _valid_request_payload()
+    neg_payload["mode"] = "negotiation"
+    neg_payload["negotiation"] = {
+        "issue_id": "semester_paper_goal",
+        "issue_summary": "本学期论文目标（当前：年底前投 A 类）",
+        "player_ask_id": "lower_one_tier",
+        "player_ask_text": "目标降一档",
+        "persuasion_band": "softening",
+        "round_index": 2,
+        "max_rounds": 5,
+        "played_chips": [
+            {
+                "chip_id": "experiment_progress",
+                "label": "实验进展截图",
+                "summary": "基线已复现完毕，主方法超基线 1.2%",
+            }
+        ],
+        "prior_chip_labels": ["课程表"],
+    }
+    neg_payload["allowed_offers"] = [
+        {"offer_id": "keep", "text": "维持原目标"},
+        {"offer_id": "b_weekly", "text": "降为 B 类，但每周汇报进度"},
+    ]
+    neg_payload["already_revealed_fact_ids"] = ["f_ccf_b_ok"]
+    neg_payload["npc_context"] = {
+        "current_agenda": "正在赶青基结题报告，晚上要去学院开会",
+        "patience_band": "medium",
+        "energy_band": "low",
+        "core_memories": ["玩家说研一课很多"],
+        "bible_topic_chunks": [{"topic": "考核压力", "content": "明年面临非升即走考核"}],
+    }
+    neg_payload["attachments"] = [
+        {
+            "attachment_id": "att_01",
+            "kind": "experiment_screenshot",
+            "title": "主实验收敛曲线",
+            "summary": "测试集 Acc=88.4%，高出基线 1.2%",
+        }
+    ]
+    neg_payload["target_bubble_count"] = 2
+
+    neg_req = parse_turn_request(neg_payload)
+    assert neg_req.mode == "negotiation"
+    assert neg_req.negotiation is not None
+    assert neg_req.negotiation.persuasion_band == "softening"
+
+    # Valid response selecting unlocked offer_id
+    ok_resp = TurnResponse.model_validate({**_valid_response_payload(), "offer_id": "b_weekly"})
+    validate_turn_response(neg_req, ok_resp)
+
+    # Disallowed offer_id rejected by validate_turn_response
+    bad_offer_resp = TurnResponse.model_validate(
+        {**_valid_response_payload(), "offer_id": "b_plain"}
+    )
+    with pytest.raises(ModelOutputError, match="not in allowed_offers"):
+        validate_turn_response(neg_req, bad_offer_resp)
+
+    # Chat mode MUST NOT accept negotiation context or allowed_offers
+    chat_with_offers = _valid_request_payload()
+    chat_with_offers["allowed_offers"] = [{"offer_id": "b_weekly", "text": "降为 B 类"}]
+    with pytest.raises(BadRequestError):
+        parse_turn_request(chat_with_offers)
+
+    # Chat mode MUST reject any non-None offer_id in TurnResponse
+    chat_req = parse_turn_request(_valid_request_payload())
+    with pytest.raises(ModelOutputError, match="forbidden when mode='chat'"):
+        validate_turn_response(chat_req, ok_resp)
+
+    # Negotiation mode MUST require negotiation context
+    neg_missing = _valid_request_payload()
+    neg_missing["mode"] = "negotiation"
+    with pytest.raises(BadRequestError):
+        parse_turn_request(neg_missing)
+
+    # P0: ok non-crisis requires player_move; degraded/crisis forbids player_move & offer_id
+    with pytest.raises(ValidationError, match="player_move is required"):
+        TurnResponse.model_validate({**_valid_response_payload(), "player_move": None})
+
+    with pytest.raises(ValidationError, match="player_move must be None"):
+        TurnResponse.model_validate(
+            {
+                **_valid_response_payload(),
+                "status": "degraded",
+                "player_move": "plea",
+                "revealed_fact_ids": [],
+            }
+        )
+
+    with pytest.raises(ValidationError, match="offer_id must be None"):
+        TurnResponse.model_validate(
+            {
+                **_valid_response_payload(),
+                "status": "ok",
+                "player_move": None,
+                "offer_id": "b_weekly",
+                "revealed_fact_ids": [],
+                "flags": {"crisis_detected": True, "content_blocked": False},
+            }
+        )

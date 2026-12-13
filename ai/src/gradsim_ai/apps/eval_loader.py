@@ -46,10 +46,13 @@ def build_turn_request(
         request_id=request_id,
         session_id=session_id or f"eval_{case.case_id}",
         scene=case.scene,
+        mode=case.mode,
         npc=NpcRef(npc_id=npc_id, persona_ref=case.target_persona_ref),
         state_summary=case.state_summary,
         allowed_intents=case.allowed_intents,
         allowed_facts=case.allowed_facts,
+        negotiation=case.negotiation,
+        allowed_offers=case.allowed_offers,
         history=history,
         player_input=turn.player_input,
     )

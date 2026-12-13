@@ -20,7 +20,7 @@ from gradsim_ai.obs import DialogueDataLogger, OpsLogger, hash_session_id
 from gradsim_ai.pipeline import TurnDependencies, load_prompt_template, run_turn
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BRAIN_PROMPT_PATH = REPO_ROOT / "prompts" / "brain_base.v1.md"
+BRAIN_PROMPT_PATH = REPO_ROOT / "prompts" / "brain_base.v2.md"
 MOUTH_PROMPT_PATH = REPO_ROOT / "prompts" / "mouth_base.v1.md"
 GATE_RULES_PATH = REPO_ROOT / "content" / "gate_rules.v1.json"
 ADVISOR_PATH = REPO_ROOT / "content" / "personas" / "advisor_qingjiao.v1.json"
@@ -60,7 +60,7 @@ def _make_request(
 ) -> TurnRequest:
     return parse_turn_request(
         {
-            "contract_version": "0.1",
+            "contract_version": "0.2",
             "request_id": "req-orch-01",
             "session_id": session_id,
             "scene": "semester_goal_meeting",
@@ -80,10 +80,12 @@ def _make_request(
     )
 
 
-def _brain_ok_json(intent: str = "refuse") -> str:
+def _brain_ok_json(intent: str = "refuse", player_move: str = "bargain") -> str:
     return json.dumps(
         {
+            "player_move": player_move,
             "intent": intent,
+            "offer_id": None,
             "revealed_fact_ids": [],
             "inner_thought": "刚开学就想降标，没门。",
             "reply_directive": "直接拒绝；催图",
@@ -299,6 +301,8 @@ def test_td008_rate_limit_backoff_and_p2_mouth_min_budget_and_log_write_failure(
     )
     resp_budget = run_turn(_make_request("老师能降标吗？"), advisor, deps_budget)
     assert resp_budget.status == "degraded"
+    assert resp_budget.player_move is None
+    assert resp_budget.offer_id is None
     assert len(mock_budget.calls) == 1  # brain ran once; mouth skipped due to <2s remaining
 
     # 3. P2-2: log write OSError warns to stderr without failing the turn
@@ -320,3 +324,105 @@ def test_td008_rate_limit_backoff_and_p2_mouth_min_budget_and_log_write_failure(
     assert resp_ok.status == "ok"
     captured = capsys.readouterr()
     assert "[WARN] Failed to write JSONL log" in captured.err
+
+
+def test_t10c_attachment_crisis_and_claim_action_warning(tmp_path: Path) -> None:
+    """T-10c P0/P2: crisis in attachments short-circuits; claim_action+attachments logs warning."""
+    advisor = _load_advisor()
+    cfg = load_gateway_config(TEST_CONFIG_PATH)
+    ops_path = tmp_path / "ops.jsonl"
+    ops_logger = OpsLogger(ops_path)
+
+    # 1. Crisis phrase hidden inside an attachment summary triggers pre-LLM crisis short-circuit
+    crisis_att_req = parse_turn_request(
+        {
+            "contract_version": "0.2",
+            "request_id": "req-att-crisis",
+            "session_id": "save-att",
+            "scene": "wechat_private",
+            "npc": {"npc_id": "advisor_qingjiao", "persona_ref": "advisor_qingjiao@1"},
+            "state_summary": {
+                "day": 20,
+                "semester": 1,
+                "mood": "impatient",
+                "player_attrs": {"social": 5},
+                "relation": {"trust": 45},
+            },
+            "allowed_intents": ["deflect", "refuse"],
+            "allowed_facts": [],
+            "attachments": [
+                {
+                    "attachment_id": "att_bad",
+                    "kind": "note",
+                    "title": "实验记录",
+                    "summary": "我真的活不下去想去跳楼",
+                }
+            ],
+            "history": [],
+            "player_input": {"kind": "text", "text": "老师看附件"},
+        }
+    )
+    mock_unused = MockLLMClient(["never called"])
+    deps_1 = TurnDependencies(
+        router=LLMRouter(cfg, clients={"mock_default": mock_unused}),
+        brain_prompt=load_prompt_template(BRAIN_PROMPT_PATH),
+        mouth_prompt=load_prompt_template(MOUTH_PROMPT_PATH),
+        gate_rules=load_gate_rules(GATE_RULES_PATH),
+        ops_logger=ops_logger,
+    )
+
+    # 2. P2 safeguard: brain emits claim_action while real attachments exist -> WARNING ops event
+    att_req = parse_turn_request(
+        {
+            "contract_version": "0.2",
+            "request_id": "req-att-warn",
+            "session_id": "save-att",
+            "scene": "wechat_private",
+            "npc": {"npc_id": "advisor_qingjiao", "persona_ref": "advisor_qingjiao@1"},
+            "state_summary": {
+                "day": 20,
+                "semester": 1,
+                "mood": "impatient",
+                "player_attrs": {"social": 5},
+                "relation": {"trust": 45},
+            },
+            "allowed_intents": ["deflect", "refuse", "pressure"],
+            "allowed_facts": [],
+            "attachments": [
+                {
+                    "attachment_id": "att_01",
+                    "kind": "experiment_screenshot",
+                    "title": "收敛曲线",
+                    "summary": "Acc=88.4%",
+                }
+            ],
+            "history": [],
+            "player_input": {"kind": "text", "text": "老师图发你了"},
+        }
+    )
+    mock_warn = MockLLMClient([_brain_ok_json("pressure", player_move="claim_action"), "我看一眼"])
+    deps_2 = TurnDependencies(
+        router=LLMRouter(cfg, clients={"mock_default": mock_warn}),
+        brain_prompt=deps_1.brain_prompt,
+        mouth_prompt=deps_1.mouth_prompt,
+        gate_rules=deps_1.gate_rules,
+        ops_logger=ops_logger,
+        prefill_probability=0.0,
+    )
+
+    try:
+        resp_crisis = run_turn(crisis_att_req, advisor, deps_1)
+        resp_warn = run_turn(att_req, advisor, deps_2)
+    finally:
+        ops_logger.close()
+
+    assert resp_crisis.flags.crisis_detected is True
+    assert resp_crisis.player_move is None
+    assert resp_crisis.offer_id is None
+    assert len(mock_unused.calls) == 0
+
+    # Label is preserved (not auto-rewritten), while WARNING event is logged
+    assert resp_warn.status == "ok"
+    assert resp_warn.player_move == "claim_action"
+    ops_raw = ops_path.read_text(encoding="utf-8")
+    assert "claim_action_with_attachments" in ops_raw

@@ -188,7 +188,9 @@ def run_turn(
         response = TurnResponse(
             request_id=request.request_id,
             status="ok",
+            player_move=None,
             intent=safe_intent,
+            offer_id=None,
             revealed_fact_ids=[],
             messages=crisis_result.intervention_messages,
             flags=TurnFlags(crisis_detected=True, content_blocked=False),
@@ -267,6 +269,26 @@ def run_turn(
         outcome="degraded" if brain_decision.status == "degraded" else "ok",
         error_code=brain_decision.error_code,
     )
+    # T-10c P2 safeguard: warn in ops log if brain labels claim_action despite real attachments
+    if (
+        brain_decision.status == "ok"
+        and brain_decision.player_move == "claim_action"
+        and sanitized_request.attachments
+    ):
+        _emit_ops(
+            deps.ops_logger,
+            request,
+            event="claim_action_with_attachments",
+            stage="brain",
+            model=brain_decision.model,
+            prompt_version=brain_decision.prompt_version,
+            latency_ms=0,
+            tokens_in=0,
+            tokens_out=0,
+            cost_estimate=0.0,
+            outcome="ok",
+            level="WARNING",
+        )
 
     # 5. Mouth + output gate stage (enforce P2-1 minimum remaining time budget for mouth)
     remaining_for_mouth = deadline - deps.clock_fn()
@@ -320,7 +342,7 @@ def run_turn(
             error_code=mouth_output.error_code,
         )
 
-    # 6. Assemble and validate final TurnResponse against contract v0.1
+    # 6. Assemble and validate final TurnResponse against contract v0.2
     total_latency_ms = max(
         int((deps.clock_fn() - started) * 1000),
         brain_decision.latency_ms + mouth_output.latency_ms,
@@ -331,12 +353,17 @@ def run_turn(
         else "ok"
     )
     content_blocked = brain_decision.content_blocked or mouth_output.content_blocked
+    # P0 invariant: degraded turns MUST emit player_move=None, offer_id=None, revealed_fact_ids=[]
+    final_player_move = None if overall_status == "degraded" else brain_decision.player_move
+    final_offer_id = None if overall_status == "degraded" else brain_decision.offer_id
     revealed_facts = [] if overall_status == "degraded" else brain_decision.revealed_fact_ids
 
     response = TurnResponse(
         request_id=request.request_id,
         status=overall_status,
+        player_move=final_player_move,
         intent=brain_decision.intent,
+        offer_id=final_offer_id,
         revealed_fact_ids=revealed_facts,
         messages=mouth_output.messages,
         flags=TurnFlags(crisis_detected=False, content_blocked=content_blocked),
@@ -385,7 +412,9 @@ def run_turn(
             persona_ref=persona.persona_ref,
             status=overall_status,
             request_summary=_summarize_request_for_dialogue_log(sanitized_request),
+            player_move=final_player_move,
             brain_intent=brain_decision.intent,
+            offer_id=final_offer_id,
             revealed_fact_ids=revealed_facts,
             mouth_raw_text=mouth_output.raw_text,
             gate_hits=mouth_output.gate_hits,

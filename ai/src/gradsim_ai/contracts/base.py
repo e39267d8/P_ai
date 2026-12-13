@@ -4,7 +4,7 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-CONTRACT_VERSION: Final[Literal["0.1"]] = "0.1"
+CONTRACT_VERSION: Final[Literal["0.2"]] = "0.2"
 
 
 class ContractModel(BaseModel):

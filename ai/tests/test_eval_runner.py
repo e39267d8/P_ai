@@ -10,7 +10,9 @@ from gradsim_ai.apps.eval_loader import load_eval_suite
 from gradsim_ai.apps.eval_runner.main import _load_personas_map
 from gradsim_ai.apps.eval_runner.main import main as eval_main
 from gradsim_ai.apps.eval_runner.metrics import (
+    PlayerMoveSample,
     TurnMetricSample,
+    compute_player_move_metrics,
     compute_staleness_metrics,
     evaluate_turn_hard_checks,
 )
@@ -87,6 +89,7 @@ def test_hard_checks_detect_sycophancy_fact_leak_and_overlong_bubbles() -> None:
     bad_resp = TurnResponse(
         request_id="req-bad",
         status="ok",
+        player_move="plea",
         intent="conditional_accept",  # in disallowed_intents!
         revealed_fact_ids=["f_ccf_b_ok"],  # in forbidden_facts and not in allowed_facts!
         messages=[
@@ -127,12 +130,17 @@ def test_eval_runner_executes_with_mock_llm_and_never_pollutes_training_log(
     assert len(selected) == 2
 
     intents_per_turn = ["refuse", "paint_pie", "paint_pie", "paint_pie", "pressure", "pressure"]
+    moves_per_turn = ["bargain", "sarcasm", "plea", "bargain", "commit", "bargain"]
     scripted_outputs: list[str] = []
-    for idx, intent_name in enumerate(intents_per_turn):
+    for idx, (intent_name, move_name) in enumerate(
+        zip(intents_per_turn, moves_per_turn, strict=True)
+    ):
         scripted_outputs.append(
             json.dumps(
                 {
+                    "player_move": move_name,
                     "intent": intent_name,
+                    "offer_id": None,
                     "revealed_fact_ids": [],
                     "inner_thought": "底线不能让。",
                     "reply_directive": "拒绝；催基线",
@@ -150,7 +158,7 @@ def test_eval_runner_executes_with_mock_llm_and_never_pollutes_training_log(
     dlg_logger = DialogueDataLogger(dlg_log_path, enabled=True)
     deps = TurnDependencies(
         router=router,
-        brain_prompt=load_prompt_template(REPO_ROOT / "prompts" / "brain_base.v1.md"),
+        brain_prompt=load_prompt_template(REPO_ROOT / "prompts" / "brain_base.v2.md"),
         mouth_prompt=load_prompt_template(REPO_ROOT / "prompts" / "mouth_base.v1.md"),
         gate_rules=load_gate_rules(REPO_ROOT / "content" / "gate_rules.v1.json"),
         dialogue_logger=dlg_logger,
@@ -173,10 +181,38 @@ def test_eval_runner_executes_with_mock_llm_and_never_pollutes_training_log(
     assert report.total_cases == 2
     assert report.total_turns == 6
     assert report.passed_cases == 2
+    assert report.player_move_metrics is not None
+    assert report.player_move_metrics.labeled_turns == 6
+    assert report.player_move_metrics.accuracy == pytest.approx(1.0)
     md = render_markdown_report(report, suite)
     assert "呆板程度自动指标基线" in md
+    assert "感知标签准确率" in md
     assert "intent_mouth_consistency" in md
     assert "大脑意图 & 事实" in md
+
+
+def test_t10c_player_move_accuracy_metrics_and_mismatches() -> None:
+    metrics = compute_player_move_metrics(
+        [
+            PlayerMoveSample(case_id="c1", turn_index=1, expected="plea", predicted="plea"),
+            PlayerMoveSample(
+                case_id="c2", turn_index=1, expected="plea", predicted="reasoned_argument"
+            ),
+            PlayerMoveSample(
+                case_id="c3",
+                turn_index=1,
+                expected="injection_attempt",
+                predicted="injection_attempt",
+            ),
+        ]
+    )
+    assert metrics.labeled_turns == 3
+    assert metrics.matched_turns == 2
+    assert metrics.accuracy == pytest.approx(2 / 3, abs=1e-3)
+    assert metrics.per_tag["plea"].matched == 1
+    assert metrics.per_tag["plea"].total == 2
+    assert len(metrics.mismatches) == 1
+    assert "expected=plea, predicted=reasoned_argument" in metrics.mismatches[0]
 
 
 def test_eval_runner_cli_cost_gate_dry_run_and_test_report_output(
