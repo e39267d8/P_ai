@@ -25,6 +25,6 @@
 
 - 协作规范：[docs/specs/协作规范_v1.0.md](docs/specs/协作规范_v1.0.md)
 - 工程基线包：[docs/specs/工程基线包_v0.1.md](docs/specs/工程基线包_v0.1.md)
-- 策划骨架：[docs/specs/研究生模拟器_策划骨架_v0.2.md](docs/specs/研究生模拟器_策划骨架_v0.2.md)
-- 架构决策：[docs/adr/adr-001.md](docs/adr/adr-001.md)
+- 策划骨架：[docs/specs/研究生模拟器_策划骨架_v0.3.md](docs/specs/研究生模拟器_策划骨架_v0.3.md)（历史版本：[v0.2](docs/specs/研究生模拟器_策划骨架_v0.2.md)）
+- 架构决策：[docs/adr/adr-001.md](docs/adr/adr-001.md) | [docs/adr/adr-008.md](docs/adr/adr-008.md)
 - 治理表：[docs/risks.md](docs/risks.md) | [docs/tech-debt.md](docs/tech-debt.md) | [docs/deps.md](docs/deps.md)
