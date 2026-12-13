@@ -161,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
 
     deps = TurnDependencies(
         router=router,
-        brain_prompt=load_prompt_template(repo_root / "prompts" / "brain_base.v1.md"),
+        brain_prompt=load_prompt_template(repo_root / "prompts" / "brain_base.v2.md"),
         mouth_prompt=load_prompt_template(repo_root / "prompts" / "mouth_base.v1.md"),
         gate_rules=load_gate_rules(repo_root / "content" / "gate_rules.v1.json"),
         ops_logger=ops_logger,
@@ -198,6 +198,9 @@ def main(argv: list[str] | None = None) -> int:
         f"意图熵={st.intent_entropy_bits:.3f} bits | "
         f"起手词重复率={st.starter_repeat_rate * 100:.1f}%"
     )
+    pm = report.player_move_metrics
+    if pm is not None and pm.labeled_turns > 0:
+        print(f"[感知标签] 命中 {pm.matched_turns}/{pm.labeled_turns} ({pm.accuracy * 100:.1f}%)")
     print(f"[报告] Markdown: {out_md}")
     print(f"[报告] JSON:     {out_json}")
     return 0

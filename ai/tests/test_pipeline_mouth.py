@@ -44,7 +44,7 @@ def _make_request(
 ) -> TurnRequest:
     return parse_turn_request(
         {
-            "contract_version": "0.1",
+            "contract_version": "0.2",
             "request_id": request_id,
             "session_id": "save-001",
             "scene": "semester_goal_meeting",
@@ -71,6 +71,7 @@ def _make_decision(
     *,
     status: str = "ok",
     intent: str = "refuse",
+    offer_id: str | None = None,
     revealed_fact_ids: list[str] | None = None,
     content_blocked: bool = False,
     error_code: ErrorCode | None = None,
@@ -78,7 +79,9 @@ def _make_decision(
 ) -> BrainDecision:
     return BrainDecision(
         status="ok" if status == "ok" else "degraded",
+        player_move="bargain" if status == "ok" else None,
         intent=intent,
+        offer_id=offer_id if status == "ok" else None,
         revealed_fact_ids=revealed_fact_ids or [],
         inner_thought="别跟我讨价还价，先把图交上来。",
         reply_directive="拒绝降标；催进度；要今晚发图",
@@ -398,3 +401,87 @@ def test_prefill_window_counts_npc_turns_and_user_prompt_lists_recent_npc_lines(
     assert "你最近已经说过的话" in user_msg
     assert "今晚十点发进展" in user_msg
     assert "不是，先别客套" in user_msg
+
+
+def test_t10c_mouth_isolates_unchosen_offers_and_keeps_system_prompt_cache_stable() -> None:
+    """T-10c: mouth only sees chosen offer_id text and keeps system prompt byte-identical."""
+    persona = _load_advisor()
+    prompt = load_prompt_template(MOUTH_PROMPT_PATH)
+
+    chat_req = _make_request(request_id="req-m-chat")
+    neg_req = parse_turn_request(
+        {
+            "contract_version": "0.2",
+            "request_id": "req-m-neg",
+            "session_id": "save-001",
+            "scene": "semester_goal_meeting",
+            "mode": "negotiation",
+            "npc": {"npc_id": "advisor_qingjiao", "persona_ref": "advisor_qingjiao@1"},
+            "state_summary": {
+                "day": 20,
+                "semester": 1,
+                "mood": "calculating",
+                "player_attrs": {"social": 6},
+                "relation": {"trust": 55},
+            },
+            "allowed_intents": ["conditional_accept", "refuse"],
+            "allowed_facts": [],
+            "negotiation": {
+                "issue_id": "semester_paper_goal",
+                "issue_summary": "学期论文目标",
+                "player_ask_id": "lower_one_tier",
+                "player_ask_text": "降一档",
+                "persuasion_band": "considering",
+                "round_index": 3,
+                "max_rounds": 5,
+                "played_chips": [
+                    {
+                        "chip_id": "experiment_progress",
+                        "label": "实验进展截图",
+                        "summary": "主方法已超过基线 1.5%",
+                    }
+                ],
+            },
+            "allowed_offers": [
+                {"offer_id": "b_weekly", "text": "降为 B 类，但每周汇报进度"},
+                {"offer_id": "b_plain", "text": "无条件降为 B 类绝不泄露给嘴巴"},
+            ],
+            "npc_context": {
+                "current_agenda": "晚上要去学院开会",
+                "patience_band": "low",
+                "bible_topic_chunks": [{"topic": "考核", "content": "明年面临考核"}],
+            },
+            "history": [],
+            "player_input": {"kind": "text", "text": "我保证年底投出去"},
+        }
+    )
+
+    mock = MockLLMClient(["闲聊别提改目标", "行，B类可以，每周汇报进度"])
+    router = _make_router(mock)
+    run_mouth(
+        chat_req,
+        persona,
+        _make_decision(intent="refuse"),
+        router,
+        prompt,
+        prefill_probability=0.0,
+    )
+    run_mouth(
+        neg_req,
+        persona,
+        _make_decision(intent="conditional_accept", offer_id="b_weekly"),
+        router,
+        prompt,
+        prefill_probability=0.0,
+    )
+
+    # System prompt remains byte-identical across chat and negotiation+npc_context
+    assert mock.calls[0].messages[0].content == mock.calls[1].messages[0].content
+    chat_user = mock.calls[0].messages[1].content
+    neg_user = mock.calls[1].messages[1].content
+    assert "严禁对论文目标、任务、实习许可等硬性要求许下具体承诺" in chat_user
+    assert "降为 B 类，但每周汇报进度" in neg_user
+    assert "无条件降为 B 类绝不泄露给嘴巴" not in neg_user
+    assert "晚上要去学院开会" in neg_user
+    assert "实验进展截图" in neg_user
+    assert "主方法已超过基线 1.5%" in neg_user

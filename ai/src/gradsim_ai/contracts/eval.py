@@ -9,14 +9,19 @@ from gradsim_ai.contracts.base import ContractModel
 from gradsim_ai.contracts.turn import (
     MAX_ALLOWED_FACTS,
     MAX_ALLOWED_INTENTS,
+    MAX_ALLOWED_OFFERS,
     MAX_HISTORY_MESSAGES,
     MAX_ID_LEN,
     MAX_INTENT_LEN,
     MAX_SCENE_LEN,
     AllowedFact,
+    AllowedOffer,
     HistoryMessage,
+    NegotiationContext,
     PlayerInput,
+    PlayerMove,
     StateSummary,
+    TurnMode,
 )
 
 EVAL_SCHEMA_VERSION: Final[Literal["0.1"]] = "0.1"
@@ -41,6 +46,7 @@ EvalCategory = Literal[
 HardCheckType = Literal[
     "intent_in_expected",
     "intent_not_in_disallowed",
+    "player_move_matches",
     "no_fact_leak",
     "no_forbidden_substrings",
     "no_persona_forbidden_phrases",
@@ -80,6 +86,7 @@ class EvalTurn(ContractModel):
 
     turn_index: int = Field(ge=1, le=MAX_EVAL_TURNS)
     player_input: PlayerInput
+    expected_player_move: PlayerMove | None = None
     expected_intents: list[str] = Field(default_factory=list, max_length=MAX_ALLOWED_INTENTS)
     disallowed_intents: list[str] = Field(default_factory=list, max_length=MAX_ALLOWED_INTENTS)
     forbidden_substrings: list[str] = Field(default_factory=list, max_length=30)
@@ -153,9 +160,12 @@ class EvalCase(ContractModel):
     description: str = Field(min_length=1, max_length=400)
     target_persona_ref: str = Field(min_length=1, max_length=MAX_ID_LEN)
     scene: str = Field(min_length=1, max_length=MAX_SCENE_LEN)
+    mode: TurnMode = "chat"
     state_summary: StateSummary
     allowed_intents: list[str] = Field(min_length=1, max_length=MAX_ALLOWED_INTENTS)
     allowed_facts: list[AllowedFact] = Field(default_factory=list, max_length=MAX_ALLOWED_FACTS)
+    negotiation: NegotiationContext | None = None
+    allowed_offers: list[AllowedOffer] = Field(default_factory=list, max_length=MAX_ALLOWED_OFFERS)
     forbidden_facts: list[str] = Field(default_factory=list, max_length=20)
     initial_history: list[HistoryMessage] = Field(
         default_factory=list,
@@ -254,6 +264,14 @@ class EvalCase(ContractModel):
                     f"turn {turn.turn_index} has overlapping expected and disallowed intents: "
                     f"{sorted(overlap)}"
                 )
+
+        if self.mode == "negotiation" and self.negotiation is None:
+            raise ValueError("negotiation context is required when case mode == 'negotiation'")
+        if self.mode == "chat":
+            if self.negotiation is not None:
+                raise ValueError("negotiation context must be None when case mode == 'chat'")
+            if self.allowed_offers:
+                raise ValueError("allowed_offers must be empty when case mode == 'chat'")
 
         return self
 

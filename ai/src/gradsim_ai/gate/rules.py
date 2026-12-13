@@ -32,12 +32,16 @@ def load_gate_rules(path: Path) -> GateRulesConfig:
 
 
 def _extract_player_text(request: TurnRequest) -> str:
+    parts: list[str] = []
     player_input = request.player_input
     if isinstance(player_input, TextInput):
-        return player_input.text
-    if isinstance(player_input, ForwardInput):
-        return player_input.comment or ""
-    return ""
+        parts.append(player_input.text)
+    elif isinstance(player_input, ForwardInput) and player_input.comment:
+        parts.append(player_input.comment)
+    for attachment in request.attachments:
+        parts.append(attachment.title)
+        parts.append(attachment.summary)
+    return "\n".join(parts)
 
 
 def _strip_benign_hyperbole(text: str, exclude_patterns: list[str]) -> str:

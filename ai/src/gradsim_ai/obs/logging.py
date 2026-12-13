@@ -79,7 +79,9 @@ class DialogueDataRecord(BaseModel):
     persona_ref: str = Field(min_length=1)
     status: Literal["ok", "degraded"]
     request_summary: str
+    player_move: str | None = None
     brain_intent: str
+    offer_id: str | None = None
     revealed_fact_ids: list[str] = Field(default_factory=list)
     mouth_raw_text: str
     gate_hits: list[str] = Field(default_factory=list)
@@ -214,7 +216,9 @@ class FeedbackRecord(BaseModel):
     persona_ref: str = Field(min_length=1)
     turn_request: TurnRequest
     response_status: Literal["ok", "degraded"]
+    player_move: str | None = None
     brain_intent: str = Field(min_length=1)
+    offer_id: str | None = None
     revealed_fact_ids: list[str] = Field(default_factory=list)
     rejected_messages: list[str] = Field(min_length=1)
     chosen_messages: list[str] | None = None
@@ -241,6 +245,9 @@ class FeedbackRecord(BaseModel):
             if player_in.comment:
                 texts.append(player_in.comment)
         texts.extend(fact.text for fact in self.turn_request.allowed_facts)
+        for att in self.turn_request.attachments:
+            texts.append(att.title)
+            texts.append(att.summary)
         texts.extend(self.rejected_messages)
         if self.chosen_messages:
             texts.extend(self.chosen_messages)

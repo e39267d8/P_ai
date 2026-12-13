@@ -91,10 +91,12 @@ def _format_turn_output(
         lines.append(f"[{persona.display_name}] {msg.text}")
 
     models_desc = "/".join(dict.fromkeys(response.meta.models.values()))
+    move_tag = f"move={response.player_move} | " if response.player_move else ""
+    offer_tag = f"offer={response.offer_id} | " if response.offer_id else ""
     blocked_tag = " | content_blocked=True" if response.flags.content_blocked else ""
     lines.append(
-        f"  [meta] status={response.status} | intent={response.intent} | "
-        f"facts={response.revealed_fact_ids} | latency={response.meta.latency_ms}ms | "
+        f"  [meta] status={response.status} | {move_tag}intent={response.intent} | "
+        f"{offer_tag}facts={response.revealed_fact_ids} | latency={response.meta.latency_ms}ms | "
         f"models={models_desc}{blocked_tag}"
     )
     return lines
@@ -157,7 +159,9 @@ def _handle_feedback_command(
         persona_ref=persona.persona_ref,
         turn_request=last_req,
         response_status=last_resp.status,
+        player_move=last_resp.player_move,
         brain_intent=last_resp.intent,
+        offer_id=last_resp.offer_id,
         revealed_fact_ids=list(last_resp.revealed_fact_ids),
         rejected_messages=[m.text for m in last_resp.messages],
         chosen_messages=chosen_bubbles,
@@ -368,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
 
     preset = SCENE_PRESETS[args.scene]
     persona = load_persona_for_preset(repo_root / "content", preset)
-    brain_prompt = load_prompt_template(repo_root / "prompts" / "brain_base.v1.md")
+    brain_prompt = load_prompt_template(repo_root / "prompts" / "brain_base.v2.md")
     mouth_prompt = load_prompt_template(repo_root / "prompts" / "mouth_base.v1.md")
     gate_rules = load_gate_rules(repo_root / "content" / "gate_rules.v1.json")
 

@@ -359,6 +359,11 @@ def _build_mouth_user_prompt(
 
     lines = [
         f"当前场景：{request.scene}",
+        (
+            "对话模式：日常聊天（严禁对论文目标、任务、实习许可等硬性要求许下具体承诺或擅自修改）"
+            if request.mode == "chat"
+            else "对话模式：博弈谈判"
+        ),
         f"NPC 当前情绪：{request.state_summary.mood}",
         f"双方关系：{json.dumps(request.state_summary.relation, ensure_ascii=False)}",
         f"本轮重点参考：{ref_label}",
@@ -368,11 +373,51 @@ def _build_mouth_user_prompt(
         f"- 回应要点：{decision.reply_directive}",
         "- 大脑批准透露的事实：",
         facts_block,
-        "## 近期对话",
-        history_block,
-        "## 本轮玩家输入",
-        _format_player_input(request),
     ]
+    if request.mode == "negotiation" and request.negotiation is not None:
+        if request.negotiation.played_chips:
+            lines.append("## 本回合玩家打出的筹码（真实状态，可据此回应）")
+            for chip in request.negotiation.played_chips:
+                lines.append(f"  - {chip.label}：{chip.summary}")
+        if decision.offer_id is not None:
+            selected_offers = [o for o in request.allowed_offers if o.offer_id == decision.offer_id]
+            if selected_offers:
+                lines.extend(
+                    [
+                        (
+                            "## 本轮需表达的方案"
+                            "（须如实传达全部条款与条件，严禁擅自加码或漏掉附加条件）"
+                        ),
+                        f"  - {selected_offers[0].text}",
+                    ]
+                )
+    if request.npc_context is not None:
+        ctx = request.npc_context
+        npc_lines: list[str] = []
+        if ctx.current_agenda:
+            npc_lines.append(f"- 当前在忙的事：{ctx.current_agenda}")
+        if ctx.patience_band:
+            npc_lines.append(f"- 当前耐心档位：{ctx.patience_band}")
+        if ctx.energy_band:
+            npc_lines.append(f"- 当前精力档位：{ctx.energy_band}")
+        if ctx.bible_topic_chunks:
+            for chunk in ctx.bible_topic_chunks:
+                npc_lines.append(f"- 话题背景[{chunk.topic}]：{chunk.content}")
+        if npc_lines:
+            lines.append("## 角色当前处境")
+            lines.extend(npc_lines)
+    if request.attachments:
+        lines.append("## 本轮玩家提交的真实附件")
+        for att in request.attachments:
+            lines.append(f"  - [{att.kind}] {att.title}：{att.summary}")
+    lines.extend(
+        [
+            "## 近期对话",
+            history_block,
+            "## 本轮玩家输入",
+            _format_player_input(request),
+        ]
+    )
     recent_npc = _recent_npc_texts(request.history)
     if recent_npc:
         lines.extend(

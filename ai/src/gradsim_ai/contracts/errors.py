@@ -156,7 +156,7 @@ class ProviderContentBlocked(Exception):
 class ErrorResponse(ContractModel):
     """Structured error payload returned at the pipeline or service boundary."""
 
-    contract_version: Literal["0.1"] = CONTRACT_VERSION
+    contract_version: Literal["0.2"] = CONTRACT_VERSION
     request_id: str | None = Field(
         default=None,
         min_length=1,

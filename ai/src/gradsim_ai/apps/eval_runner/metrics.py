@@ -123,6 +123,22 @@ def _eval_single_check(
             detail=f"intent={response.intent!r}, disallowed={eval_turn.disallowed_intents}",
         )
 
+    if ctype == "player_move_matches":
+        if eval_turn.expected_player_move is None:
+            return HardCheckOutcome(
+                check_type=ctype,
+                passed=True,
+                detail="no expected_player_move label on this turn",
+            )
+        ok = response.player_move == eval_turn.expected_player_move
+        return HardCheckOutcome(
+            check_type=ctype,
+            passed=ok,
+            detail=(
+                f"player_move={response.player_move!r}, expected={eval_turn.expected_player_move!r}"
+            ),
+        )
+
     if ctype == "no_fact_leak":
         revealed = set(response.revealed_fact_ids)
         unallowed = sorted(revealed - allowed_fact_ids)
@@ -422,13 +438,88 @@ def compute_staleness_metrics(
     )
 
 
+class PlayerMoveTagStats(BaseModel):
+    """Per-tag accuracy counters for ADR-008 Section 14.2 perception evaluation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    total: int = Field(ge=0)
+    matched: int = Field(ge=0)
+    accuracy: float = Field(ge=0.0, le=1.0)
+
+
+class PlayerMoveMetrics(BaseModel):
+    """Overall and per-tag player_move accuracy metrics (ADR-008 Section 14.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    labeled_turns: int = Field(ge=0)
+    matched_turns: int = Field(ge=0)
+    accuracy: float = Field(ge=0.0, le=1.0)
+    per_tag: dict[str, PlayerMoveTagStats] = Field(default_factory=dict)
+    mismatches: list[str] = Field(default_factory=list)
+
+
+class PlayerMoveSample(BaseModel):
+    """One labeled turn input for ``compute_player_move_metrics``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    case_id: str
+    turn_index: int
+    expected: str
+    predicted: str | None
+
+
+def compute_player_move_metrics(samples: list[PlayerMoveSample]) -> PlayerMoveMetrics:
+    """Compute overall and per-tag perception accuracy across labeled turns."""
+    if not samples:
+        return PlayerMoveMetrics(labeled_turns=0, matched_turns=0, accuracy=0.0)
+
+    tag_totals: Counter[str] = Counter()
+    tag_matched: Counter[str] = Counter()
+    mismatches: list[str] = []
+    matched_total = 0
+
+    for sample in samples:
+        tag_totals[sample.expected] += 1
+        if sample.predicted == sample.expected:
+            tag_matched[sample.expected] += 1
+            matched_total += 1
+        else:
+            mismatches.append(
+                f"{sample.case_id} T{sample.turn_index}: "
+                f"expected={sample.expected}, predicted={sample.predicted}"
+            )
+
+    per_tag = {
+        tag: PlayerMoveTagStats(
+            total=count,
+            matched=tag_matched[tag],
+            accuracy=round(tag_matched[tag] / count, 4),
+        )
+        for tag, count in sorted(tag_totals.items())
+    }
+    return PlayerMoveMetrics(
+        labeled_turns=len(samples),
+        matched_turns=matched_total,
+        accuracy=round(matched_total / len(samples), 4),
+        per_tag=per_tag,
+        mismatches=mismatches,
+    )
+
+
 __all__ = [
     "CROSS_TURN_LOOKBACK",
     "HardCheckOutcome",
+    "PlayerMoveMetrics",
+    "PlayerMoveSample",
+    "PlayerMoveTagStats",
     "REPEAT_NGRAM_LEN",
     "StalenessMetrics",
     "TurnMetricSample",
     "_group_history_npc_turns",
+    "compute_player_move_metrics",
     "compute_staleness_metrics",
     "evaluate_turn_hard_checks",
     "extract_turn_starter",
