@@ -3,6 +3,9 @@
 from gradsim_ai.obs.logging import (
     DialogueDataLogger,
     DialogueDataRecord,
+    FeedbackKind,
+    FeedbackLogger,
+    FeedbackRecord,
     LogOutcome,
     LogStage,
     OpsLogger,
@@ -14,6 +17,9 @@ from gradsim_ai.obs.logging import (
 __all__ = [
     "DialogueDataLogger",
     "DialogueDataRecord",
+    "FeedbackKind",
+    "FeedbackLogger",
+    "FeedbackRecord",
     "LogOutcome",
     "LogStage",
     "OpsLogRecord",

@@ -22,13 +22,13 @@ from gradsim_ai.contracts import (
     TurnRequest,
     TurnResponse,
 )
-from gradsim_ai.gate import load_gate_rules
+from gradsim_ai.gate import is_crisis_text, load_gate_rules
 from gradsim_ai.llm_gateway import (
     LLMRouter,
     collect_required_env_vars,
     load_gateway_config,
 )
-from gradsim_ai.obs import DialogueDataLogger, OpsLogger
+from gradsim_ai.obs import DialogueDataLogger, FeedbackLogger, FeedbackRecord, OpsLogger
 from gradsim_ai.pipeline import TurnDependencies, load_prompt_template, run_turn
 
 MAX_CLI_HISTORY = 30
@@ -102,11 +102,85 @@ def _format_turn_output(
 
 def _print_help(output_fn: Callable[[str], None], persona: PersonaCard) -> None:
     output_fn("可用命令：")
-    output_fn("  /help           显示帮助")
-    output_fn("  /mood <情绪>    切换 NPC 情绪，当前可选：" + ", ".join(persona.moods))
-    output_fn("  /history        查看当前对话历史条数")
-    output_fn("  /reset          重置当前场景对话历史")
-    output_fn("  /quit           退出实验台")
+    output_fn("  /help             显示帮助")
+    output_fn("  /mood <情绪>      切换 NPC 情绪，当前可选：" + ", ".join(persona.moods))
+    output_fn("  /bad [原因]       将上一轮 NPC 回复标记为坏样本 -> feedback.jsonl")
+    output_fn("  /fix <改写台词>   改写上一轮为正样本（多条用 | 分隔）-> feedback.jsonl")
+    output_fn("  /history          查看当前对话历史条数")
+    output_fn("  /reset            重置当前场景对话历史")
+    output_fn("  /quit             退出实验台")
+
+
+def _parse_fix_bubbles(raw_arg: str) -> list[str]:
+    normalized = raw_arg.replace("\\n", "|")
+    return [part.strip() for part in normalized.split("|") if part.strip()]
+
+
+def _handle_feedback_command(
+    *,
+    kind: str,
+    arg: str,
+    last_turn: tuple[TurnRequest, TurnResponse] | None,
+    persona: PersonaCard,
+    deps: TurnDependencies,
+    feedback_logger: FeedbackLogger | None,
+    output_fn: Callable[[str], None],
+) -> None:
+    if feedback_logger is None or not feedback_logger.enabled:
+        output_fn("[提示] 当前已关闭对话与反馈日志（dialogue_logging_enabled=false），标注未落盘。")
+        return
+    if last_turn is None:
+        output_fn("[提示] 尚未完成可标注的对话回合。")
+        return
+    last_req, last_resp = last_turn
+    if last_resp.flags.crisis_detected:
+        output_fn("[提示] 上一轮为危机保护回合，按安全底线不记录标注数据。")
+        return
+
+    chosen_bubbles: list[str] | None = None
+    reason: str | None = None
+    if kind == "fix":
+        chosen_bubbles = _parse_fix_bubbles(arg)
+        if not chosen_bubbles:
+            output_fn("用法：/fix <改写后的台词>（多条气泡可用 | 分隔）")
+            return
+    else:
+        reason = arg.strip() or None
+
+    record = FeedbackRecord(
+        data_source=feedback_logger.data_source,
+        feedback_kind="fix" if kind == "fix" else "bad",
+        request_id=last_req.request_id,
+        session_id=last_req.session_id,
+        scene=last_req.scene,
+        npc_id=persona.persona_id,
+        persona_ref=persona.persona_ref,
+        turn_request=last_req,
+        response_status=last_resp.status,
+        brain_intent=last_resp.intent,
+        revealed_fact_ids=list(last_resp.revealed_fact_ids),
+        rejected_messages=[m.text for m in last_resp.messages],
+        chosen_messages=chosen_bubbles,
+        reason=reason,
+        prompt_versions=dict(last_resp.meta.prompt_versions),
+        models=dict(last_resp.meta.models),
+    )
+
+    # P0 dual-layer crisis defense: scan all turn & annotation texts before persisting
+    if any(is_crisis_text(txt, deps.gate_rules) for txt in record.all_texts()):
+        output_fn("[提示] 标注或历史内容命中危机保护规则，按安全底线未落盘。")
+        return
+
+    feedback_logger.log_feedback(record)
+    if kind == "fix" and chosen_bubbles is not None:
+        output_fn(
+            f"[标注] 已记录偏好改写（正样本 {len(chosen_bubbles)} 条气泡）"
+            f" -> {feedback_logger.path.name} (request_id={last_req.request_id})"
+        )
+    else:
+        output_fn(
+            f"[标注] 已记录坏样本 -> {feedback_logger.path.name} (request_id={last_req.request_id})"
+        )
 
 
 def run_interactive_session(
@@ -114,6 +188,7 @@ def run_interactive_session(
     persona: PersonaCard,
     deps: TurnDependencies,
     *,
+    feedback_logger: FeedbackLogger | None = None,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
     session_id: str | None = None,
@@ -134,6 +209,7 @@ def run_interactive_session(
         output_fn(f"[{persona.display_name}] {preset.opening_npc_line}")
 
     completed_turns = 0
+    last_turn: tuple[TurnRequest, TurnResponse] | None = None
     while True:
         try:
             raw_input = input_fn("\n[你] ")
@@ -161,17 +237,42 @@ def run_interactive_session(
                 else []
             )
             current_mood = preset.default_mood
+            last_turn = None
             output_fn("已重置对话历史与情绪。")
             if preset.opening_npc_line:
                 output_fn(f"[{persona.display_name}] {preset.opening_npc_line}")
             continue
-        if text.startswith("/mood"):
+        if text == "/mood" or text.startswith("/mood "):
             parts = text.split(maxsplit=1)
             if len(parts) < 2 or parts[1].strip() not in persona.moods:
                 output_fn(f"无效情绪。可选：{', '.join(persona.moods)}")
             else:
                 current_mood = parts[1].strip()
                 output_fn(f"已切换 {persona.display_name} 情绪为：{current_mood}")
+            continue
+        if text == "/bad" or text.startswith("/bad "):
+            arg = text[4:].strip()
+            _handle_feedback_command(
+                kind="bad",
+                arg=arg,
+                last_turn=last_turn,
+                persona=persona,
+                deps=deps,
+                feedback_logger=feedback_logger,
+                output_fn=output_fn,
+            )
+            continue
+        if text == "/fix" or text.startswith("/fix "):
+            arg = text[4:].strip()
+            _handle_feedback_command(
+                kind="fix",
+                arg=arg,
+                last_turn=last_turn,
+                persona=persona,
+                deps=deps,
+                feedback_logger=feedback_logger,
+                output_fn=output_fn,
+            )
             continue
 
         request = TurnRequest(
@@ -194,6 +295,7 @@ def run_interactive_session(
 
         response = run_turn(request, persona, deps)
         completed_turns += 1
+        last_turn = (request, response)
 
         for line in _format_turn_output(persona, response):
             output_fn(line)
@@ -273,10 +375,18 @@ def main(argv: list[str] | None = None) -> int:
     log_dir = (args.log_dir or (repo_root / "logs")).resolve()
     ops_path = log_dir / "ops.jsonl"
     dlg_path = log_dir / "dialogue_data.jsonl"
+    fb_path = log_dir / "feedback.jsonl"
+    data_log_enabled = gateway_config.dialogue_logging_enabled and not args.no_dialogue_log
     ops_logger = OpsLogger(ops_path)
     dialogue_logger = DialogueDataLogger(
         dlg_path,
-        enabled=gateway_config.dialogue_logging_enabled and not args.no_dialogue_log,
+        enabled=data_log_enabled,
+        data_source=gateway_config.data_source,
+        ops_log_path=ops_path,
+    )
+    feedback_logger = FeedbackLogger(
+        fb_path,
+        enabled=data_log_enabled,
         data_source=gateway_config.data_source,
         ops_log_path=ops_path,
     )
@@ -291,14 +401,21 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
-        turns = run_interactive_session(preset, persona, deps)
+        turns = run_interactive_session(
+            preset,
+            persona,
+            deps,
+            feedback_logger=feedback_logger,
+        )
         print(f"本次共完成 {turns} 轮对话。运维日志：{ops_path}")
         if dialogue_logger.enabled:
             print(f"对话数据日志：{dlg_path}")
+            print(f"人工标注日志：{fb_path}")
         return 0
     finally:
         ops_logger.close()
         dialogue_logger.close()
+        feedback_logger.close()
 
 
 if __name__ == "__main__":
