@@ -81,6 +81,22 @@ class CrisisInterventionConfig(ContractModel):
         return self
 
 
+class RepetitionGateConfig(ContractModel):
+    """Cross-turn NPC phrase repetition gate rule (ADR-008 Section 11.3)."""
+
+    enabled: bool = True
+    rule_id: str = Field(default="cross_turn_repeat_span", min_length=1, max_length=64)
+    min_span_len: int = Field(default=6, ge=3, le=30)
+    lookback_npc_turns: int = Field(default=2, ge=1, le=10)
+
+    @field_validator("rule_id")
+    @classmethod
+    def _check_rep_rule_id(cls, value: str) -> str:
+        if not _SNAKE_CASE_RE.match(value):
+            raise ValueError(f"repetition_rule.rule_id must be snake_case, got {value!r}")
+        return value
+
+
 class GateRulesConfig(ContractModel):
     """Top-level gate rules loaded from ``content/gate_rules.v1.json``."""
 
@@ -90,6 +106,7 @@ class GateRulesConfig(ContractModel):
     crisis_intervention: CrisisInterventionConfig
     content_safety_rules: list[RegexRule] = Field(min_length=1, max_length=30)
     ai_style_rules: list[RegexRule] = Field(min_length=1, max_length=50)
+    repetition_rule: RepetitionGateConfig = Field(default_factory=RepetitionGateConfig)
 
     @model_validator(mode="after")
     def _validate_categories_and_unique_ids(self) -> Self:
@@ -114,16 +131,20 @@ class GateRulesConfig(ContractModel):
             if rule.rule_id in seen:
                 raise ValueError(f"Duplicate gate rule_id: {rule.rule_id!r}")
             seen.add(rule.rule_id)
+        if self.repetition_rule.rule_id in seen:
+            raise ValueError(
+                f"Duplicate gate rule_id with repetition_rule: {self.repetition_rule.rule_id!r}"
+            )
         return self
 
     @property
     def version_ref(self) -> str:
-        """Canonical content version logged in ops and meta (e.g. 'gate_rules@1')."""
+        """Canonical content version logged in ops and meta (e.g. 'gate_rules@2')."""
         return f"gate_rules@{self.version}"
 
     def ai_style_rule_ids(self) -> set[str]:
         """Return rule IDs that personas are allowed to exempt."""
-        return {rule.rule_id for rule in self.ai_style_rules}
+        return {*(rule.rule_id for rule in self.ai_style_rules), self.repetition_rule.rule_id}
 
     def non_exemptable_rule_ids(self) -> set[str]:
         """Return P0 safety and crisis rule IDs that can NEVER be exempted."""

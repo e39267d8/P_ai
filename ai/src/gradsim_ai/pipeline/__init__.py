@@ -19,6 +19,7 @@ from gradsim_ai.pipeline.mouth import (
     select_fallback_line,
     select_prefill_starter,
     select_reference_example_indices,
+    select_target_bubble_count,
     split_and_constrain_bubbles,
 )
 from gradsim_ai.pipeline.orchestrator import (
@@ -52,5 +53,6 @@ __all__ = [
     "select_prefill_starter",
     "select_reference_example_indices",
     "select_safe_fallback_intent",
+    "select_target_bubble_count",
     "split_and_constrain_bubbles",
 ]

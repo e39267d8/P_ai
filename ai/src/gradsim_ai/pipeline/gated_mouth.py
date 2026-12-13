@@ -113,6 +113,7 @@ def run_gated_mouth(
         truncated=first.truncated,
         persona=persona,
         rules=rules,
+        history=request.history,
     )
     if first_verdict.action == "pass":
         return first
@@ -151,7 +152,10 @@ def run_gated_mouth(
             total_attempts=first.attempts,
         )
 
-    # Single controlled rewrite with prefill forced on (1.0) to break RLHF customer-service tone
+    # For pure cross-turn repetition rewrite, disable prefill so starter won't repeat;
+    # for RLHF AI-style hits, keep prefill forced on (1.0) to break customer-service tone.
+    rep_only = first_verdict.matched_rule_ids == [rules.repetition_rule.rule_id]
+    rewrite_prefill_prob = 0.0 if rep_only else 1.0
     second = run_mouth(
         request,
         persona,
@@ -160,7 +164,7 @@ def run_gated_mouth(
         mouth_prompt,
         route_name=route_name,
         rewrite_hint=first_verdict.rewrite_hint,
-        prefill_probability=1.0,
+        prefill_probability=rewrite_prefill_prob,
         deadline_monotonic=deadline_monotonic,
     )
     total_usage = _merge_usage(first.usage, second.usage)
@@ -185,6 +189,7 @@ def run_gated_mouth(
         truncated=second.truncated,
         persona=persona,
         rules=rules,
+        history=request.history,
     )
     if second_verdict.action == "pass":
         return second.model_copy(

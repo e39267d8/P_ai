@@ -111,12 +111,68 @@ def check_player_crisis(
     )
 
 
+_STRIP_PUNCT_RE = re.compile(r"[\s，。！？、；：“”‘’（）()\[\]【】,.!?;:\"'~～—\-]+")
+
+
+def _recent_npc_history_turns(
+    history: list[HistoryMessage],
+    *,
+    lookback_npc_turns: int,
+) -> list[list[str]]:
+    turns: list[list[str]] = []
+    cur: list[str] = []
+    for msg in history:
+        if msg.speaker == "npc":
+            cur.append(msg.text)
+        elif cur:
+            turns.append(cur)
+            cur = []
+    if cur:
+        turns.append(cur)
+    return turns[-lookback_npc_turns:]
+
+
+def find_cross_turn_repeated_spans(
+    messages: list[NpcMessage],
+    history: list[HistoryMessage],
+    *,
+    min_span_len: int = 6,
+    lookback_npc_turns: int = 2,
+) -> list[str]:
+    """Find contiguous >= ``min_span_len`` non-punct spans repeated from recent NPC turns."""
+    prior_turns = _recent_npc_history_turns(history, lookback_npc_turns=lookback_npc_turns)
+    if not prior_turns:
+        return []
+    clean_cur = _STRIP_PUNCT_RE.sub("", "".join(m.text for m in messages))
+    if len(clean_cur) < min_span_len:
+        return []
+    clean_prior = "|".join(_STRIP_PUNCT_RE.sub("", "".join(turn)) for turn in prior_turns)
+    if len(clean_prior) < min_span_len:
+        return []
+
+    matches: list[str] = []
+    idx = 0
+    while idx <= len(clean_cur) - min_span_len:
+        if clean_cur[idx : idx + min_span_len] in clean_prior:
+            end = idx + min_span_len
+            while end < len(clean_cur) and clean_cur[idx : end + 1] in clean_prior:
+                end += 1
+            span = clean_cur[idx:end]
+            if span not in matches:
+                matches.append(span)
+            idx = end
+        else:
+            idx += 1
+    return matches
+
+
 def check_npc_output(
     messages: list[NpcMessage],
     *,
     truncated: bool,
     persona: PersonaCard,
     rules: GateRulesConfig,
+    history: list[HistoryMessage] | None = None,
 ) -> OutputGateResult:
     """Evaluate NPC mouth messages against P0 content safety and anti-AI-style rules.
 
@@ -164,6 +220,22 @@ def check_npc_output(
     if truncated:
         rewrite_hits.append("mouth_hard_truncated")
         guidance_parts.append("上一版单条气泡过长被硬截断，请改写为更短的口语短句并合理换行")
+
+    # 5. Cross-turn >=N-char repetition against recent NPC turns (ADR-008 Section 11.3)
+    rep_cfg = rules.repetition_rule
+    if rep_cfg.enabled and history and rep_cfg.rule_id not in exempt_ai_rules:
+        repeated_spans = find_cross_turn_repeated_spans(
+            messages,
+            history,
+            min_span_len=rep_cfg.min_span_len,
+            lookback_npc_turns=rep_cfg.lookback_npc_turns,
+        )
+        if repeated_spans:
+            rewrite_hits.append(rep_cfg.rule_id)
+            quoted = "、".join(f"「{sp}」" for sp in repeated_spans[:3])
+            guidance_parts.append(
+                f"禁止再复读最近两轮已说过的片段（{quoted}），请换全新的说法表达要点"
+            )
 
     if not rewrite_hits:
         return OutputGateResult(action="pass")

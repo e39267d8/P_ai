@@ -548,6 +548,8 @@ def run_interactive_session(
 
         for line in _format_turn_output(persona, response):
             output_fn(line)
+        if response.intent == "end_chat" and not response.flags.crisis_detected:
+            output_fn("  [提示] 对方已主动结束本次对话。")
 
         if active_neg is not None and not active_neg.is_settled:
             outcome = active_neg.apply_turn_response(response)
@@ -648,7 +650,7 @@ def main(argv: list[str] | None = None) -> int:
     preset = SCENE_PRESETS[args.scene]
     persona = load_persona_for_preset(repo_root / "content", preset)
     brain_prompt = load_prompt_template(repo_root / "prompts" / "brain_base.v2.md")
-    mouth_prompt = load_prompt_template(repo_root / "prompts" / "mouth_base.v1.md")
+    mouth_prompt = load_prompt_template(repo_root / "prompts" / "mouth_base.v2.md")
     gate_rules = load_gate_rules(repo_root / "content" / "gate_rules.v1.json")
 
     negotiation_config: NegotiationConfig | None = None

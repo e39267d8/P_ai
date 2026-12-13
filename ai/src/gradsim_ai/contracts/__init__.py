@@ -36,6 +36,7 @@ from gradsim_ai.contracts.gate import (
     OutputGateAction,
     OutputGateResult,
     RegexRule,
+    RepetitionGateConfig,
     RuleCategory,
 )
 from gradsim_ai.contracts.negotiation import (
@@ -185,6 +186,7 @@ __all__ = [
     "ProviderContentBlocked",
     "QuotaExceededError",
     "RegexRule",
+    "RepetitionGateConfig",
     "RequirementItem",
     "RequirementKind",
     "RuleCategory",

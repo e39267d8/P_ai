@@ -212,6 +212,10 @@ class OpenAICompatibleClient:
         }
         if request.max_tokens is not None:
             create_kwargs["max_tokens"] = request.max_tokens
+        if request.frequency_penalty is not None:
+            create_kwargs["frequency_penalty"] = request.frequency_penalty
+        if request.presence_penalty is not None:
+            create_kwargs["presence_penalty"] = request.presence_penalty
         if request.extra_body:
             create_kwargs["extra_body"] = dict(request.extra_body)
 

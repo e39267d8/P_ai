@@ -8,6 +8,7 @@ import pytest
 from gradsim_ai.apps.validate_content import validate_content_dir
 from gradsim_ai.contracts import (
     ErrorCode,
+    HistoryMessage,
     NpcMessage,
     PersonaCard,
     TurnRequest,
@@ -379,3 +380,79 @@ def test_gated_mouth_rewrites_once_sums_cost_and_degrades_on_second_hit() -> Non
     assert out_safety.attempts == 1
     assert len(mock_safety.calls) == 1
     assert out_safety.messages[0].text in advisor.fallback_lines["content_blocked"]
+
+
+def test_t10e_gate_catches_cross_turn_6char_repeat_and_rewrites_once() -> None:
+    """T-10e: >=6-char overlap with recent 2 NPC turns triggers targeted rewrite & sums cost."""
+    rules = load_gate_rules(GATE_RULES_PATH)
+    advisor = _load_advisor()
+    mouth_prompt = load_prompt_template(REPO_ROOT / "prompts" / "mouth_base.v2.md")
+
+    history = [
+        HistoryMessage(speaker="npc", text="旧回合很早之前说过的那句超过六个字的废话"),
+        HistoryMessage(speaker="player", text="嗯"),
+        HistoryMessage(speaker="npc", text="别跟我绕，今晚十点进展照发"),
+        HistoryMessage(speaker="player", text="我好累"),
+        HistoryMessage(speaker="npc", text="少废话，先交图"),
+    ]
+
+    # 1. Exact >=6-char repeat against Turn -2 ("今晚十点进展照发") -> rewrite naming the span
+    repeated_msgs = [NpcMessage(type="text", text="行了，今晚十点进展照发，别拖", delay_ms=400)]
+    verdict = check_npc_output(
+        repeated_msgs,
+        truncated=False,
+        persona=advisor,
+        rules=rules,
+        history=history,
+    )
+    assert verdict.action == "rewrite"
+    assert rules.repetition_rule.rule_id in verdict.matched_rule_ids
+    assert verdict.rewrite_hint is not None
+    assert "今晚十点进展照发" in verdict.rewrite_hint
+
+    # 2. Overlap with Turn -3 (older than lookback=2) MUST NOT trigger
+    old_msgs = [NpcMessage(type="text", text="旧回合很早之前说过的那句", delay_ms=400)]
+    verdict_old = check_npc_output(
+        old_msgs,
+        truncated=False,
+        persona=advisor,
+        rules=rules,
+        history=history,
+    )
+    assert verdict_old.action == "pass"
+
+    # 3. Short <6-char overlap ("先交图") MUST NOT trigger
+    short_msgs = [NpcMessage(type="text", text="明天先交图看看", delay_ms=400)]
+    verdict_short = check_npc_output(
+        short_msgs,
+        truncated=False,
+        persona=advisor,
+        rules=rules,
+        history=history,
+    )
+    assert verdict_short.action == "pass"
+
+    # 4. End-to-end run_gated_mouth rewrites once, disables prefill on rep-only retry, sums cost
+    req = _make_request("老师再宽限一天").model_copy(update={"history": history})
+    usage_each = TokenUsage(tokens_in=500_000, tokens_out=100_000, tokens_cached=0)
+    mock = MockLLMClient(
+        ["行了，今晚十点进展照发", "宽限可以，明天中午前把消融表发我邮箱"],
+        default_usage=usage_each,
+    )
+    out = run_gated_mouth(
+        req,
+        advisor,
+        _make_decision("pressure"),
+        _make_router(mock),
+        mouth_prompt,
+        rules,
+        prefill_probability=0.0,
+    )
+    assert out.status == "ok"
+    assert out.rewritten is True
+    assert out.attempts == 2
+    assert rules.repetition_rule.rule_id in out.gate_hits
+    assert out.messages[0].text == "宽限可以，明天中午前把消融表发我邮箱"
+    assert mock.calls[1].prefill is None
+    assert "今晚十点进展照发" in mock.calls[1].messages[1].content
+    assert out.cost_estimate == pytest.approx(1.8)

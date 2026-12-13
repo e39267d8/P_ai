@@ -125,6 +125,13 @@ class LLMRouter:
         route = self._config.routes.get(route_name)
         return route.prefill_probability if route is not None else 0.6
 
+    def bubble_count_weights_for_route(self, route_name: str) -> dict[str, float] | None:
+        """Return configured target bubble count weights for ``route_name`` if present."""
+        route = self._config.routes.get(route_name)
+        if route is None or route.bubble_count_weights is None:
+            return None
+        return dict(route.bubble_count_weights)
+
     def complete_for_route(
         self,
         route_name: str,
@@ -155,6 +162,8 @@ class LLMRouter:
             timeout_s=route.timeout_s,
             temperature=route.temperature if temperature is None else temperature,
             max_tokens=route.max_tokens if max_tokens is None else max_tokens,
+            frequency_penalty=route.frequency_penalty,
+            presence_penalty=route.presence_penalty,
             prefill=prefill,
             extra_body=merged_extra,
         )

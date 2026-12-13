@@ -61,6 +61,8 @@ class LLMRequest(BaseModel):
     timeout_s: float = Field(gt=0.0)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, ge=1)
+    frequency_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
+    presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
     prefill: str | None = Field(default=None, min_length=1)
     extra_body: dict[str, object] | None = None
 
@@ -121,9 +123,29 @@ class RouteConfig(BaseModel):
     max_retries: int = Field(default=1, ge=0, le=3)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, ge=1)
+    frequency_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
+    presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
     prefill_probability: float = Field(default=0.6, ge=0.0, le=1.0)
+    bubble_count_weights: dict[str, float] | None = None
     pricing: ModelPricing
     default_extra_body: dict[str, object] | None = None
+
+    @model_validator(mode="after")
+    def _validate_bubble_count_weights(self) -> Self:
+        if self.bubble_count_weights is None:
+            return self
+        if not self.bubble_count_weights:
+            raise ValueError("bubble_count_weights cannot be an empty dict")
+        total = 0.0
+        for key, weight in self.bubble_count_weights.items():
+            if key not in ("1", "2", "3", "4", "5"):
+                raise ValueError(f"bubble_count_weights key must be '1'..'5', got {key!r}")
+            if weight < 0.0:
+                raise ValueError(f"bubble_count_weights[{key!r}] must be >= 0.0, got {weight}")
+            total += weight
+        if total <= 0.0:
+            raise ValueError("bubble_count_weights must have positive total weight")
+        return self
 
 
 class GatewayConfig(BaseModel):

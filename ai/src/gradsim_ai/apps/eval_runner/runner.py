@@ -146,6 +146,9 @@ class _CostTrackingRouter:
     def prefill_probability_for_route(self, route_name: str) -> float:
         return self._inner.prefill_probability_for_route(route_name)
 
+    def bubble_count_weights_for_route(self, route_name: str) -> dict[str, float] | None:
+        return self._inner.bubble_count_weights_for_route(route_name)
+
     def complete_for_route(
         self,
         route_name: str,
