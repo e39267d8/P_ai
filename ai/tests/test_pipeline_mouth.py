@@ -434,6 +434,13 @@ def test_t10c_mouth_isolates_unchosen_offers_and_keeps_system_prompt_cache_stabl
                 "persuasion_band": "considering",
                 "round_index": 3,
                 "max_rounds": 5,
+                "played_chips": [
+                    {
+                        "chip_id": "experiment_progress",
+                        "label": "实验进展截图",
+                        "summary": "主方法已超过基线 1.5%",
+                    }
+                ],
             },
             "allowed_offers": [
                 {"offer_id": "b_weekly", "text": "降为 B 类，但每周汇报进度"},
@@ -476,3 +483,5 @@ def test_t10c_mouth_isolates_unchosen_offers_and_keeps_system_prompt_cache_stabl
     assert "降为 B 类，但每周汇报进度" in neg_user
     assert "无条件降为 B 类绝不泄露给嘴巴" not in neg_user
     assert "晚上要去学院开会" in neg_user
+    assert "实验进展截图" in neg_user
+    assert "主方法已超过基线 1.5%" in neg_user

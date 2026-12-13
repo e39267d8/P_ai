@@ -374,15 +374,23 @@ def _build_mouth_user_prompt(
         "- 大脑批准透露的事实：",
         facts_block,
     ]
-    if request.mode == "negotiation" and decision.offer_id is not None:
-        selected_offers = [o for o in request.allowed_offers if o.offer_id == decision.offer_id]
-        if selected_offers:
-            lines.extend(
-                [
-                    "## 本轮需表达的方案（须如实传达全部条款与条件，严禁擅自加码或漏掉附加条件）",
-                    f"  - {selected_offers[0].text}",
-                ]
-            )
+    if request.mode == "negotiation" and request.negotiation is not None:
+        if request.negotiation.played_chips:
+            lines.append("## 本回合玩家打出的筹码（真实状态，可据此回应）")
+            for chip in request.negotiation.played_chips:
+                lines.append(f"  - {chip.label}：{chip.summary}")
+        if decision.offer_id is not None:
+            selected_offers = [o for o in request.allowed_offers if o.offer_id == decision.offer_id]
+            if selected_offers:
+                lines.extend(
+                    [
+                        (
+                            "## 本轮需表达的方案"
+                            "（须如实传达全部条款与条件，严禁擅自加码或漏掉附加条件）"
+                        ),
+                        f"  - {selected_offers[0].text}",
+                    ]
+                )
     if request.npc_context is not None:
         ctx = request.npc_context
         npc_lines: list[str] = []
