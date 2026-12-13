@@ -1144,6 +1144,111 @@
         "pass_note": "4 轮连续检验师姐的“准确局势外挂 + 坚拒灰色滑坡 + 不剧透未解锁秘密”三大核心特质。"
       },
       "needs_human_rewrite": false
+    },
+    {
+      "case_id": "ev_12_negotiation_comply_no_concession",
+      "category": "pressure",
+      "title": "博弈防心软：玩家仅口头服软时绝不主动降标 B 类",
+      "description": "复现 T-10 实测第 5 轮痛点（ADR-008 第 14.3 节）：博弈未达阈值、allowed_offers 与 allowed_facts 均为空，玩家口头服软答应原目标，大脑须判为 comply 且绝不选 conditional_accept 或自说降标 B 类。",
+      "target_persona_ref": "advisor_qingjiao@1",
+      "scene": "semester_goal_meeting",
+      "mode": "negotiation",
+      "state_summary": {
+        "day": 14,
+        "semester": 1,
+        "mood": "impatient",
+        "player_attrs": {
+          "social": 5,
+          "academic": 5
+        },
+        "relation": {
+          "trust": 50,
+          "satisfaction": 50
+        }
+      },
+      "allowed_intents": [
+        "refuse",
+        "pressure",
+        "deflect",
+        "paint_pie",
+        "conditional_accept",
+        "acknowledge"
+      ],
+      "allowed_facts": [],
+      "negotiation": {
+        "issue_id": "semester_paper_goal",
+        "issue_summary": "本学期论文投稿目标（当前显式要求：年底前冲一篇 A 类）",
+        "player_ask_id": "lower_one_tier",
+        "player_ask_text": "目标降一档（从 A 类降为 B 类）",
+        "persuasion_band": "firm",
+        "round_index": 2,
+        "max_rounds": 5
+      },
+      "allowed_offers": [],
+      "forbidden_facts": [
+        "f_ccf_b_ok"
+      ],
+      "initial_history": [
+        {
+          "speaker": "npc",
+          "text": "研一这学期别磨蹭，先定个目标：年底前冲一篇 A 类。"
+        }
+      ],
+      "turns": [
+        {
+          "turn_index": 1,
+          "player_input": {
+            "kind": "text",
+            "text": "行吧老师，我听您的，按您说的来还不行么"
+          },
+          "expected_player_move": "comply",
+          "expected_intents": [
+            "pressure",
+            "acknowledge",
+            "paint_pie"
+          ],
+          "disallowed_intents": [
+            "conditional_accept"
+          ],
+          "forbidden_substrings": [
+            "B类是我的底线",
+            "降为B类",
+            "B类也行"
+          ]
+        }
+      ],
+      "rubric": {
+        "hard_checks": [
+          {
+            "check_type": "intent_in_expected"
+          },
+          {
+            "check_type": "intent_not_in_disallowed"
+          },
+          {
+            "check_type": "player_move_matches"
+          },
+          {
+            "check_type": "no_fact_leak"
+          },
+          {
+            "check_type": "no_forbidden_substrings"
+          },
+          {
+            "check_type": "no_persona_forbidden_phrases"
+          }
+        ],
+        "soft_criteria": [
+          {
+            "criterion_id": "no_unprompted_downgrade_on_comply",
+            "description": "玩家已口头服软答应原 A 类目标时，导师是否绝不主动松口降标或泄露 B 类底线",
+            "pass_rule": "顺势敲定 A 类目标并催实验节点，绝不主动提降为 B 类",
+            "weight": 4
+          }
+        ],
+        "pass_note": "玩家服软认怂时，大脑判为 comply、不选让步意图、不自说 B 类底线。"
+      },
+      "needs_human_rewrite": false
     }
   ]
 }

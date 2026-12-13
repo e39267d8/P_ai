@@ -8,6 +8,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from gradsim_ai.contracts.gate import GateRulesConfig
+from gradsim_ai.contracts.negotiation import NegotiationConfig
 from gradsim_ai.contracts.persona import PersonaCard
 
 
@@ -45,6 +46,7 @@ def validate_content_dir(content_dir: Path) -> list[str]:
     # 3. Enforce PersonaCard schema, filename convention, unique persona_ref, and safe exemptions.
     personas_dir = content_dir / "personas"
     seen_refs: dict[str, Path] = {}
+    loaded_personas: dict[str, PersonaCard] = {}
     if personas_dir.exists():
         for persona_path in sorted(personas_dir.glob("*.json")):
             try:
@@ -74,6 +76,7 @@ def validate_content_dir(content_dir: Path) -> list[str]:
                 )
             else:
                 seen_refs[card.persona_ref] = persona_path
+                loaded_personas[card.persona_ref] = card
 
             if gate_rules is not None and card.speech_constraints.exempt_gate_rules:
                 non_exemptable = gate_rules.non_exemptable_rule_ids()
@@ -89,6 +92,59 @@ def validate_content_dir(content_dir: Path) -> list[str]:
                             f"{persona_path}: exempt_gate_rules references unknown ai_style "
                             f"rule {rule_id!r}"
                         )
+
+    # 4. Validate content/negotiations/*.json against NegotiationConfig & target persona
+    neg_dir = content_dir / "negotiations"
+    seen_issues: dict[tuple[str, int], Path] = {}
+    if neg_dir.exists():
+        for neg_path in sorted(neg_dir.glob("*.json")):
+            try:
+                raw = json.loads(neg_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+
+            try:
+                cfg = NegotiationConfig.model_validate(raw)
+            except ValidationError as exc:
+                for item in exc.errors(include_url=False):
+                    loc = ".".join(str(part) for part in item["loc"]) or "<root>"
+                    errors.append(f"{neg_path}: [{loc}] {item['msg']}")
+                continue
+
+            if neg_path.name != cfg.expected_filename:
+                errors.append(
+                    f"{neg_path}: filename must be {cfg.expected_filename!r} "
+                    f"to match issue_id={cfg.issue_id!r} and version={cfg.version}"
+                )
+
+            issue_key = (cfg.issue_id, cfg.version)
+            if issue_key in seen_issues:
+                errors.append(
+                    f"{neg_path}: duplicate negotiation {issue_key} "
+                    f"(already defined in {seen_issues[issue_key]})"
+                )
+            else:
+                seen_issues[issue_key] = neg_path
+
+            target_persona = loaded_personas.get(cfg.npc_ref)
+            if target_persona is None:
+                errors.append(f"{neg_path}: npc_ref {cfg.npc_ref!r} not found under {personas_dir}")
+            else:
+                all_neg_intents = [
+                    *cfg.allowed_intents.base,
+                    *cfg.allowed_intents.on_offer_unlocked,
+                ]
+                unknown_intents = sorted(set(all_neg_intents) - set(target_persona.intents))
+                if unknown_intents:
+                    errors.append(
+                        f"{neg_path}: allowed_intents {unknown_intents} not declared "
+                        f"in persona {target_persona.persona_ref}"
+                    )
+                if cfg.default_mood not in target_persona.moods:
+                    errors.append(
+                        f"{neg_path}: default_mood {cfg.default_mood!r} not declared "
+                        f"in persona {target_persona.persona_ref}"
+                    )
 
     return errors
 
@@ -114,7 +170,12 @@ def main(argv: list[str] | None = None) -> int:
 
     personas_dir = content_dir / "personas"
     persona_count = len(list(personas_dir.glob("*.json"))) if personas_dir.exists() else 0
-    print(f"Content validation passed ({persona_count} persona card(s) checked).")
+    neg_dir = content_dir / "negotiations"
+    neg_count = len(list(neg_dir.glob("*.json"))) if neg_dir.exists() else 0
+    print(
+        f"Content validation passed ({persona_count} persona card(s), "
+        f"{neg_count} negotiation config(s) checked)."
+    )
     return 0
 
 
