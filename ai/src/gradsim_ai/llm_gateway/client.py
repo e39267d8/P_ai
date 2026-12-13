@@ -30,6 +30,10 @@ class RouteCompleter(Protocol):
         """Return configured prefill trigger probability in [0.0, 1.0] for ``route_name``."""
         ...
 
+    def bubble_count_weights_for_route(self, route_name: str) -> dict[str, float] | None:
+        """Return optional target bubble count probability weights for ``route_name``."""
+        ...
+
     def complete_for_route(
         self,
         route_name: str,

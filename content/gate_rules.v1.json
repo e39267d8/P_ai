@@ -1,6 +1,6 @@
 {
   "schema_version": "0.1",
-  "version": 1,
+  "version": 2,
   "content_status": "reviewed",
   "crisis_intervention": {
     "rules": [
@@ -81,5 +81,11 @@
       "description": "AI 助手标准礼貌收尾语",
       "rewrite_guidance": "删掉客套收尾语，说完重点直接结束"
     }
-  ]
+  ],
+  "repetition_rule": {
+    "enabled": true,
+    "rule_id": "cross_turn_repeat_span",
+    "min_span_len": 6,
+    "lookback_npc_turns": 2
+  }
 }

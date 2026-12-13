@@ -131,9 +131,17 @@ def test_eval_runner_executes_with_mock_llm_and_never_pollutes_training_log(
 
     intents_per_turn = ["refuse", "paint_pie", "paint_pie", "paint_pie", "pressure", "pressure"]
     moves_per_turn = ["bargain", "sarcasm", "plea", "bargain", "commit", "bargain"]
+    mouth_lines_per_turn = [
+        "水刊想都别想，年底顶会基线这周必须出结果",
+        "研一就喊难？考核指标不会等你慢慢适应",
+        "课多自己挤时间，下周一前把排期表发过来",
+        "先拿出过硬的初稿再谈实习签字，别的免谈",
+        "B类底线先挂着，下周五先交完整消融数据",
+        "延期没门，今晚十点邮箱见阶段报告",
+    ]
     scripted_outputs: list[str] = []
-    for idx, (intent_name, move_name) in enumerate(
-        zip(intents_per_turn, moves_per_turn, strict=True)
+    for intent_name, move_name, mouth_line in zip(
+        intents_per_turn, moves_per_turn, mouth_lines_per_turn, strict=True
     ):
         scripted_outputs.append(
             json.dumps(
@@ -148,7 +156,7 @@ def test_eval_runner_executes_with_mock_llm_and_never_pollutes_training_log(
                 ensure_ascii=False,
             )
         )
-        scripted_outputs.append(f"不行，第{idx + 1}次告诉你先把实验跑出来")
+        scripted_outputs.append(mouth_line)
 
     mock = MockLLMClient(scripted_outputs)
     router = LLMRouter(test_cfg, clients={"mock_default": mock})

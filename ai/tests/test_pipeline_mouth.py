@@ -23,6 +23,7 @@ from gradsim_ai.pipeline import (
     run_mouth,
     select_fallback_line,
     select_prefill_starter,
+    select_target_bubble_count,
     split_and_constrain_bubbles,
 )
 
@@ -485,3 +486,45 @@ def test_t10c_mouth_isolates_unchosen_offers_and_keeps_system_prompt_cache_stabl
     assert "晚上要去学院开会" in neg_user
     assert "实验进展截图" in neg_user
     assert "主方法已超过基线 1.5%" in neg_user
+
+
+def test_t10e_target_bubble_count_distribution_and_1_bubble_prefill_guard() -> None:
+    """T-10e: weighted hash distribution covers 1/2/3 bubbles and skips standalone '?' for N=1."""
+    persona = _load_advisor()
+    prompt = load_prompt_template(REPO_ROOT / "prompts" / "mouth_base.v2.md")
+    weights = {"1": 0.4, "2": 0.4, "3": 0.2}
+
+    counts = {1: 0, 2: 0, 3: 0}
+    for i in range(200):
+        req = _make_request(request_id=f"bubble-seed-{i}")
+        picked = select_target_bubble_count(req, persona, weights)
+        assert picked in (1, 2, 3)
+        counts[picked] += 1
+    assert 55 <= counts[1] <= 105
+    assert 55 <= counts[2] <= 105
+    assert 20 <= counts[3] <= 65
+
+    # Explicit request.target_bubble_count=1 skips standalone '？' prefill & injects user hint
+    req_one = _make_request(request_id="req-one").model_copy(update={"target_bubble_count": 1})
+    for idx in range(15):
+        starter = select_prefill_starter(
+            persona,
+            intent="pressure",
+            history=[],
+            seed_key=f"one-starter-{idx}",
+            prefill_probability=1.0,
+            target_bubble_count=1,
+        )
+        assert starter != "？"
+
+    mock = MockLLMClient(["今晚把消融图发我"])
+    out = run_mouth(
+        req_one,
+        persona,
+        _make_decision(intent="pressure"),
+        _make_router(mock),
+        prompt,
+        prefill_probability=0.0,
+    )
+    assert out.target_bubble_count == 1
+    assert "本轮目标气泡条数：1" in mock.calls[0].messages[1].content

@@ -42,7 +42,14 @@
       "max_retries": 1,
       "temperature": 0.85,
       "max_tokens": 256,
+      "frequency_penalty": 0.45,
+      "presence_penalty": 0.35,
       "prefill_probability": 0.6,
+      "bubble_count_weights": {
+        "1": 0.4,
+        "2": 0.4,
+        "3": 0.2
+      },
       "pricing": {
         "input_per_1m": 2.0,
         "output_per_1m": 8.0,

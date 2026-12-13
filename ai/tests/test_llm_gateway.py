@@ -512,3 +512,25 @@ def test_case_insensitive_code_matching_and_unrecognized_4xx_logging(
     assert "provider_code=some_new_vendor_code" in caplog.text
     assert "raw sensitive body" not in caplog.text
     assert secret_token not in caplog.text
+
+
+def test_t10e_sampling_penalties_and_bubble_weights_forwarded() -> None:
+    """T-10e: frequency_penalty & presence_penalty pass through to SDK; weights load from config."""
+    dev_cfg = load_gateway_config(REPO_ROOT / "config" / "models.dev.json")
+    mouth_route = dev_cfg.routes["mouth"]
+    assert mouth_route.frequency_penalty == pytest.approx(0.45)
+    assert mouth_route.presence_penalty == pytest.approx(0.35)
+    assert mouth_route.bubble_count_weights == {"1": 0.4, "2": 0.4, "3": 0.2}
+
+    provider_cfg = ProviderConfig(
+        kind="openai_compatible",
+        base_url="https://example.invalid/v1",
+        api_key_env="DUMMY_KEY_ENV",
+    )
+    stub_sdk = _StubSDK(_fake_completion_response("先发图"))
+    adapter = OpenAICompatibleClient(provider_cfg, api_key="dummy-key", sdk_client=stub_sdk)
+    req = _sample_request().model_copy(update={"frequency_penalty": 0.45, "presence_penalty": 0.35})
+    adapter.complete(req)
+    sent_kwargs = stub_sdk.completions_api.captured_kwargs[0]
+    assert sent_kwargs["frequency_penalty"] == pytest.approx(0.45)
+    assert sent_kwargs["presence_penalty"] == pytest.approx(0.35)

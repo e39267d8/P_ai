@@ -46,6 +46,7 @@ class MouthOutput(BaseModel):
     status: Literal["ok", "degraded"]
     raw_text: str
     messages: list[NpcMessage] = Field(min_length=1)
+    target_bubble_count: int | None = None
     prefill_used: str | None = None
     prefill_applied: bool = False
     truncated: bool = False
@@ -166,6 +167,36 @@ def select_reference_example_indices(
     return [idx for _, _, idx in scored[:max_examples]]
 
 
+def select_target_bubble_count(
+    request: TurnRequest,
+    persona: PersonaCard,
+    bubble_count_weights: dict[str, float] | None,
+) -> int | None:
+    """Deterministically select a per-turn target bubble count (ADR-008 Section 11.2)."""
+    max_b = persona.speech_constraints.max_bubbles
+    if request.target_bubble_count is not None:
+        return max(1, min(max_b, request.target_bubble_count))
+    if not bubble_count_weights:
+        return None
+
+    entries: list[tuple[int, float]] = []
+    for key, weight in sorted(bubble_count_weights.items(), key=lambda kv: int(kv[0])):
+        count = int(key)
+        if 1 <= count <= max_b and weight > 0.0:
+            entries.append((count, weight))
+    if not entries:
+        return None
+
+    total = sum(w for _, w in entries)
+    draw = _hash_unit_float(f"{request.request_id}:bubble_count") * total
+    acc = 0.0
+    for count, weight in entries:
+        acc += weight
+        if draw < acc:
+            return count
+    return entries[-1][0]
+
+
 def select_prefill_starter(
     persona: PersonaCard,
     *,
@@ -173,6 +204,7 @@ def select_prefill_starter(
     history: list[HistoryMessage],
     seed_key: str,
     prefill_probability: float,
+    target_bubble_count: int | None = None,
 ) -> str | None:
     """Deterministically choose an anti-repetition prefill starter at configured probability."""
     starters = persona.prefill_starters.get(intent)
@@ -184,9 +216,16 @@ def select_prefill_starter(
     ):
         return None
 
+    candidates = starters
+    # When target is 1 bubble, skip standalone punctuation starters (e.g. "？") that coax newlines
+    if target_bubble_count == 1:
+        inline_starters = [s for s in starters if len(s.strip("？?！!。，, ")) > 0]
+        if inline_starters:
+            candidates = inline_starters
+
     recent = _recent_npc_texts(history)
-    fresh = [s for s in starters if not any(msg.startswith(s.strip()) for msg in recent)]
-    pool = fresh if fresh else starters
+    fresh = [s for s in candidates if not any(msg.startswith(s.strip()) for msg in recent)]
+    pool = fresh if fresh else candidates
     return pool[_hash_u64(f"{seed_key}:prefill_pick") % len(pool)]
 
 
@@ -332,6 +371,7 @@ def _build_mouth_user_prompt(
     persona: PersonaCard,
     decision: BrainDecision,
     *,
+    target_bubble_count: int | None = None,
     rewrite_hint: str | None = None,
 ) -> str:
     approved_set = set(decision.revealed_fact_ids)
@@ -367,13 +407,25 @@ def _build_mouth_user_prompt(
         f"NPC 当前情绪：{request.state_summary.mood}",
         f"双方关系：{json.dumps(request.state_summary.relation, ensure_ascii=False)}",
         f"本轮重点参考：{ref_label}",
-        "## 大脑决策（必须严格遵循）",
-        f"- 意图（intent）：{decision.intent}",
-        f"- 内心 OS：{decision.inner_thought}",
-        f"- 回应要点：{decision.reply_directive}",
-        "- 大脑批准透露的事实：",
-        facts_block,
     ]
+    if target_bubble_count is not None:
+        if target_bubble_count == 1:
+            lines.append("本轮目标气泡条数：1（严格只发 1 条短消息，绝不换行分条，一句话说清即可）")
+        else:
+            lines.append(
+                f"本轮目标气泡条数：{target_bubble_count}"
+                f"（严格只发 {target_bubble_count} 行气泡，用换行分隔，绝不多发）"
+            )
+    lines.extend(
+        [
+            "## 大脑决策（必须严格遵循）",
+            f"- 意图（intent）：{decision.intent}",
+            f"- 内心 OS：{decision.inner_thought}",
+            f"- 回应要点：{decision.reply_directive}",
+            "- 大脑批准透露的事实：",
+            facts_block,
+        ]
+    )
     if request.mode == "negotiation" and request.negotiation is not None:
         if request.negotiation.played_chips:
             lines.append("## 本回合玩家打出的筹码（真实状态，可据此回应）")
@@ -510,6 +562,11 @@ def run_mouth(
             error_code=decision.error_code,
         )
 
+    target_bubbles = select_target_bubble_count(
+        request,
+        persona,
+        router.bubble_count_weights_for_route(route_name),
+    )
     effective_prob = (
         router.prefill_probability_for_route(route_name)
         if prefill_probability is None
@@ -521,6 +578,7 @@ def run_mouth(
         history=request.history,
         seed_key=request.request_id,
         prefill_probability=effective_prob,
+        target_bubble_count=target_bubbles,
     )
 
     messages = [
@@ -531,6 +589,7 @@ def run_mouth(
                 request,
                 persona,
                 decision,
+                target_bubble_count=target_bubbles,
                 rewrite_hint=rewrite_hint,
             ),
         ),
@@ -594,6 +653,7 @@ def run_mouth(
         status="ok",
         raw_text=llm_result.text,
         messages=bubbles,
+        target_bubble_count=target_bubbles,
         prefill_used=prefill,
         prefill_applied=llm_result.prefill_applied,
         truncated=hard_truncated,
