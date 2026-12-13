@@ -39,16 +39,10 @@ SCENE_PRESETS: dict[str, LabScenePreset] = {
         allowed_intents=[
             "refuse",
             "pressure",
-            "conditional_accept",
             "deflect",
             "paint_pie",
         ],
-        allowed_facts=[
-            AllowedFact(
-                fact_id="f_ccf_b_ok",
-                text="如果学生承诺年底前投出完整稿件，导师底线可以接受一篇 B 类",
-            )
-        ],
+        allowed_facts=[],
         opening_npc_line="研一这学期别磨蹭，先定个目标：年底前冲一篇 A 类。",
     ),
     "wechat_intern_clash": LabScenePreset(

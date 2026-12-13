@@ -339,6 +339,14 @@ def run_interactive_session(
         if not text:
             continue
 
+        # Strip inline '# ...' comments on control slash commands (keep raw text for /bad & /fix)
+        if text.startswith("/") and not (
+            text == "/bad" or text.startswith("/bad ") or text == "/fix" or text.startswith("/fix ")
+        ):
+            text = text.split("#", 1)[0].strip()
+            if not text:
+                continue
+
         if text == "/quit":
             output_fn("已退出实验台。")
             break
@@ -482,6 +490,10 @@ def run_interactive_session(
                 feedback_logger=feedback_logger,
                 output_fn=output_fn,
             )
+            continue
+        if text.startswith("/"):
+            cmd_token = text.split(maxsplit=1)[0]
+            output_fn(f"[提示] 未知命令 {cmd_token!r}，输入 /help 查看可用命令。")
             continue
 
         # Cold shoulder during normal chat: intercept without LLM call UNLESS crisis signal!

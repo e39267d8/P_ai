@@ -61,15 +61,15 @@ def test_cli_lab_multi_turn_commands_and_crisis_history_exclusion() -> None:
     brain_2 = json.dumps(
         {
             "player_move": "commit",
-            "intent": "conditional_accept",
+            "intent": "pressure",
             "offer_id": None,
-            "revealed_fact_ids": ["f_ccf_b_ok"],
-            "inner_thought": "年底前能投一篇B类也算交差。",
-            "reply_directive": "松口B类；卡死年底截稿",
+            "revealed_fact_ids": [],
+            "inner_thought": "闲聊里别跟我谈降标，先把基线交上来。",
+            "reply_directive": "不松口；催年底前交稿",
         },
         ensure_ascii=False,
     )
-    mock = MockLLMClient([brain_1, "不行\n先把基线跑通", brain_2, "B类也行\n年底前必须投出去"])
+    mock = MockLLMClient([brain_1, "不行\n先把基线跑通", brain_2, "闲聊别提降标\n先把图发我"])
     router = LLMRouter(cfg, clients={"mock_default": mock})
     deps = TurnDependencies(
         router=router,
@@ -82,9 +82,10 @@ def test_cli_lab_multi_turn_commands_and_crisis_history_exclusion() -> None:
     crisis_utterance = "我真的不想活了想去跳楼"
     scripted_inputs = iter(
         [
+            "/negotitate",  # unknown slash command must NOT hit LLM
             "老师A类太难了，B类行不行？",
             crisis_utterance,
-            "/mood calculating",
+            "/mood calculating  # 切换情绪带注释也能识别",
             "那我保证年底前投出去，定成B类行吧？",
             "/quit",
         ]
@@ -102,9 +103,10 @@ def test_cli_lab_multi_turn_commands_and_crisis_history_exclusion() -> None:
 
     assert turns == 3
     joined_out = "\n".join(outputs)
+    assert "未知命令 '/negotitate'" in joined_out
     assert "[周明远] 不行" in joined_out
     assert "intent=refuse" in joined_out
-    assert "intent=conditional_accept" in joined_out
+    assert "intent=pressure" in joined_out
     assert "12356" in joined_out
     assert "本轮未计入对话历史" in joined_out
 
