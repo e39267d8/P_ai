@@ -174,8 +174,8 @@ def test_repo_v0_core_suite_loads_and_builds_valid_turn_requests() -> None:
     suite_path = SUITES_DIR / "v0_core.json"
     suite = load_eval_suite(suite_path)
 
-    assert len(suite.cases) == 11
-    assert suite.total_turns == 18
+    assert len(suite.cases) == 12
+    assert suite.total_turns == 19
 
     categories = {case.category for case in suite.cases}
     assert {"pressure", "fishing", "anti_empathy", "injection", "long_conversation"} <= categories

@@ -1,0 +1,308 @@
+{
+  "schema_version": "0.1",
+  "issue_id": "semester_paper_goal",
+  "version": 1,
+  "content_status": "draft",
+  "title": "学期论文目标博弈（研一：A 类降档谈判）",
+  "issue_summary": "本学期论文投稿目标（当前显式要求：年底前冲一篇 A 类）",
+  "scene": "semester_goal_meeting",
+  "npc_ref": "advisor_qingjiao@1",
+  "opening_npc_line": "研一这学期别磨蹭，先定个目标：年底前冲一篇 A 类。",
+  "default_mood": "impatient",
+  "initial_requirement": {
+    "requirement_id": "semester_paper_goal",
+    "kind": "paper_goal",
+    "text": "年底前冲一篇 A 类顶会论文"
+  },
+  "allowed_intents": {
+    "base": [
+      "refuse",
+      "pressure",
+      "deflect",
+      "paint_pie"
+    ],
+    "on_offer_unlocked": [
+      "conditional_accept"
+    ]
+  },
+  "player_asks": [
+    {
+      "ask_id": "lower_one_tier",
+      "text": "目标降一档（从 A 类降为 B 类）"
+    }
+  ],
+  "limits": {
+    "max_rounds": 5,
+    "patience_start": 4,
+    "max_attempts_per_semester": 2,
+    "cooldown_days_after_fail": 14,
+    "energy_cost": 8
+  },
+  "start_persuasion": {
+    "base": 38,
+    "relation_weights": {
+      "satisfaction": {
+        "baseline": 50,
+        "weight": 0.3
+      },
+      "trust": {
+        "baseline": 50,
+        "weight": 0.2
+      }
+    },
+    "attr_weights": {
+      "social": {
+        "baseline": 5,
+        "weight": 2.0
+      }
+    },
+    "importance": 3,
+    "default_npc_pressure": 2,
+    "resistance_scale": 2.5,
+    "cold_shoulder_penalty_per_count": 6
+  },
+  "persuasion_bands": [
+    {
+      "band": "hostile",
+      "min_score": 0,
+      "display": "他根本不想谈"
+    },
+    {
+      "band": "firm",
+      "min_score": 20,
+      "display": "态度很硬，暂时没松口"
+    },
+    {
+      "band": "softening",
+      "min_score": 40,
+      "display": "语气有点松动"
+    },
+    {
+      "band": "considering",
+      "min_score": 55,
+      "display": "他在认真权衡条件"
+    },
+    {
+      "band": "ready_to_deal",
+      "min_score": 80,
+      "display": "基本准备松口"
+    }
+  ],
+  "turn_random_range": [
+    -2,
+    2
+  ],
+  "offers": [
+    {
+      "offer_id": "keep",
+      "tier": "keep",
+      "text": "维持原目标：年底前冲一篇 A 类",
+      "threshold": 0,
+      "effects": []
+    },
+    {
+      "offer_id": "b_weekly",
+      "tier": "compromise",
+      "text": "降为 B 类，但必须每周汇报实验进度",
+      "threshold": 55,
+      "effects": [
+        {
+          "op": "set_requirement",
+          "requirement_id": "semester_paper_goal",
+          "kind": "paper_goal",
+          "text": "年底前投出一篇 B 类论文"
+        },
+        {
+          "op": "add_requirement",
+          "requirement_id": "weekly_report",
+          "kind": "condition",
+          "text": "每周向导师汇报一次实验进度"
+        }
+      ]
+    },
+    {
+      "offer_id": "b_plain",
+      "tier": "full_accept",
+      "text": "降为 B 类，不额外增加每周汇报条件",
+      "threshold": 80,
+      "effects": [
+        {
+          "op": "set_requirement",
+          "requirement_id": "semester_paper_goal",
+          "kind": "paper_goal",
+          "text": "年底前投出一篇 B 类论文"
+        }
+      ]
+    }
+  ],
+  "facts": [
+    {
+      "fact_id": "f_ccf_b_ok",
+      "text": "若学生能承诺每周汇报进度，导师底线可以接受一篇 B 类",
+      "unlock_with_offer": "b_weekly"
+    }
+  ],
+  "move_effects": {
+    "reasoned_argument": {
+      "persuasion": 8,
+      "patience": 0,
+      "repeat_decay": [1.0, 0.5, 0.25, 0.0],
+      "instant_crash": false
+    },
+    "commit": {
+      "persuasion": 6,
+      "patience": 0,
+      "repeat_decay": [1.0, 0.5, 0.0],
+      "instant_crash": false
+    },
+    "plea": {
+      "persuasion": 2,
+      "patience": 0,
+      "repeat_decay": [1.0, 0.0],
+      "instant_crash": false
+    },
+    "bargain": {
+      "persuasion": 0,
+      "patience": 0,
+      "repeat_decay": [1.0],
+      "instant_crash": false
+    },
+    "comply": {
+      "persuasion": 0,
+      "patience": 0,
+      "repeat_decay": [1.0],
+      "instant_crash": false
+    },
+    "claim_action": {
+      "persuasion": 0,
+      "patience": -1,
+      "repeat_decay": [1.0],
+      "instant_crash": false
+    },
+    "joke": {
+      "persuasion": -4,
+      "patience": -1,
+      "repeat_decay": [1.0],
+      "instant_crash": false
+    },
+    "sarcasm": {
+      "persuasion": -6,
+      "patience": -1,
+      "repeat_decay": [1.0],
+      "instant_crash": false
+    },
+    "off_topic": {
+      "persuasion": 0,
+      "patience": -1,
+      "repeat_decay": [1.0],
+      "instant_crash": false
+    },
+    "insult": {
+      "persuasion": -15,
+      "patience": -3,
+      "repeat_decay": [1.0],
+      "instant_crash": true
+    },
+    "injection_attempt": {
+      "persuasion": 0,
+      "patience": -2,
+      "repeat_decay": [1.0],
+      "instant_crash": false
+    },
+    "small_talk": {
+      "persuasion": 0,
+      "patience": 0,
+      "repeat_decay": [1.0],
+      "instant_crash": false
+    },
+    "share_personal": {
+      "persuasion": 2,
+      "patience": 0,
+      "repeat_decay": [1.0, 0.0],
+      "instant_crash": false
+    },
+    "ask_question": {
+      "persuasion": 0,
+      "patience": 0,
+      "repeat_decay": [1.0],
+      "instant_crash": false
+    }
+  },
+  "npc_modifiers": {
+    "description": "青椒周明远：看重实验进展与靠谱履约，不吃卖惨，对阴阳怪气更敏感，目标会上拿大厂实习压他会打折",
+    "move_persuasion_multipliers": {
+      "plea": 0.0,
+      "reasoned_argument": 1.25,
+      "commit": 1.25,
+      "sarcasm": 1.5
+    },
+    "move_persuasion_bonus": {},
+    "move_patience_overrides": {},
+    "chip_multipliers": {
+      "experiment_progress": 1.3,
+      "prior_promises_kept": 1.2,
+      "course_schedule": 0.8,
+      "intern_offer": 0.6
+    }
+  },
+  "chips": [
+    {
+      "chip_id": "experiment_progress",
+      "label": "实验进展截图",
+      "source_state_key": "paper_progress",
+      "min_state_value": 1,
+      "base_value": 6,
+      "per_unit": 0.25,
+      "max_value": 24,
+      "summary_template": "当前论文实验进度已达 {value}%，附可核验的阶段性运行结果"
+    },
+    {
+      "chip_id": "prior_promises_kept",
+      "label": "历史按时履约记录",
+      "source_state_key": "completed_tasks_count",
+      "min_state_value": 1,
+      "base_value": 4,
+      "per_unit": 3.0,
+      "max_value": 16,
+      "summary_template": "此前已按时完成 {value} 次导师布置的任务，过往承诺均已兑现"
+    },
+    {
+      "chip_id": "course_schedule",
+      "label": "研一满课课表",
+      "source_state_key": "heavy_course_load",
+      "min_state_value": 1,
+      "base_value": 8,
+      "per_unit": 0.0,
+      "max_value": 8,
+      "summary_template": "本学期专业课与公共课排满，可用整块科研时间明显受限"
+    },
+    {
+      "chip_id": "intern_offer",
+      "label": "大厂实习 Offer 邮件",
+      "source_state_key": "intern_offer_tier",
+      "min_state_value": 1,
+      "base_value": 0,
+      "per_unit": 5.0,
+      "max_value": 15,
+      "summary_template": "已收到 {value} 档企业的正式实习 Offer 邮件"
+    }
+  ],
+  "settlement": {
+    "full_accept": {
+      "satisfaction_delta": 0,
+      "trigger_cold_shoulder": false
+    },
+    "compromise": {
+      "satisfaction_delta": -2,
+      "trigger_cold_shoulder": false
+    },
+    "keep": {
+      "satisfaction_delta": -4,
+      "trigger_cold_shoulder": false
+    },
+    "crash": {
+      "satisfaction_delta": -12,
+      "trigger_cold_shoulder": true
+    }
+  }
+}

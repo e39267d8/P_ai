@@ -12,8 +12,16 @@ from gradsim_ai.apps.cli_lab.scenes import (
     LabScenePreset,
     load_persona_for_preset,
 )
+from gradsim_ai.apps.negotiation_sim import (
+    LabGameState,
+    NegotiationSession,
+    NegotiationStartError,
+    SettlementResult,
+    load_negotiation_config,
+)
 from gradsim_ai.contracts import (
     HistoryMessage,
+    NegotiationConfig,
     NpcRef,
     PersonaCard,
     ProviderConfigError,
@@ -104,13 +112,101 @@ def _format_turn_output(
 
 def _print_help(output_fn: Callable[[str], None], persona: PersonaCard) -> None:
     output_fn("可用命令：")
-    output_fn("  /help             显示帮助")
-    output_fn("  /mood <情绪>      切换 NPC 情绪，当前可选：" + ", ".join(persona.moods))
-    output_fn("  /bad [原因]       将上一轮 NPC 回复标记为坏样本 -> feedback.jsonl")
-    output_fn("  /fix <改写台词>   改写上一轮为正样本（多条用 | 分隔）-> feedback.jsonl")
-    output_fn("  /history          查看当前对话历史条数")
-    output_fn("  /reset            重置当前场景对话历史")
-    output_fn("  /quit             退出实验台")
+    output_fn("  /help                 显示帮助")
+    output_fn("  /mood <情绪>          切换 NPC 情绪，当前可选：" + ", ".join(persona.moods))
+    output_fn("  /negotiate [ask_id]   发起通用博弈谈判（默认第一个诉求）")
+    output_fn("  /chip [chip_id]       查看可用筹码，或为本回合暂存一张真实筹码")
+    output_fn("  /accept               接受对方当前提出的方案并写回显式要求")
+    output_fn("  /giveup               放弃当前博弈（按维持原状结算）")
+    output_fn("  /state                查看显式要求卡片、关系、筹码状态与冷处理状态")
+    output_fn("  /set <键> <整数>      实验台调数（如 /set paper_progress 50）")
+    output_fn("  /event <事件名>       模拟重要剧本事件（打断冷处理但不恢复满意度）")
+    output_fn("  /bad [原因]           将上一轮 NPC 回复标记为坏样本 -> feedback.jsonl")
+    output_fn("  /fix <改写台词>       改写上一轮为正样本（多条用 | 分隔）-> feedback.jsonl")
+    output_fn("  /history              查看当前对话历史条数")
+    output_fn("  /reset                重置当前场景对话历史与博弈状态")
+    output_fn("  /quit                 退出实验台")
+
+
+def _print_settlement(
+    result: SettlementResult,
+    state: LabGameState,
+    output_fn: Callable[[str], None],
+) -> None:
+    output_fn(f"\n[博弈结算] 结果档位={result.tier} | {result.reason}")
+    output_fn(
+        f"  满意度变化：{result.satisfaction_delta:+d} "
+        f"（当前满意度={state.relation.get('satisfaction', 50)}）"
+    )
+    if result.cold_shoulder_triggered:
+        output_fn(
+            f"  [冷处理] 对方已进入今日冷处理"
+            f"（本学期累计 {state.cold_shoulder_count_semester} 次）。"
+        )
+    if result.requirement_changes:
+        output_fn("  显式要求写回：")
+        for change in result.requirement_changes:
+            output_fn(f"    - {change}")
+
+
+def _print_state_summary(
+    state: LabGameState,
+    active_neg: NegotiationSession | None,
+    output_fn: Callable[[str], None],
+) -> None:
+    cold_tag = (
+        f"进行中（截至第 {state.cold_shoulder_until_day} 天，"
+        f"本学期累计 {state.cold_shoulder_count_semester} 次）"
+        if state.is_cold_shoulder_active()
+        else f"无（本学期累计 {state.cold_shoulder_count_semester} 次）"
+    )
+    output_fn(
+        f"[状态] 第 {state.semester} 学期第 {state.day} 天 | 活力={state.energy} | "
+        f"关系={state.relation} | 属性={state.player_attrs}"
+    )
+    output_fn(f"  世界状态（筹码来源）：{state.world_state}")
+    output_fn(f"  冷处理：{cold_tag}")
+    if state.requirements:
+        output_fn("  显式要求卡片：")
+        for req in state.requirements.values():
+            output_fn(f"    - [{req.requirement_id} / {req.kind}] {req.text}")
+    else:
+        output_fn("  显式要求卡片：（无）")
+    if active_neg is not None and not active_neg.is_settled:
+        band = active_neg.current_band()
+        output_fn(
+            f"  [当前博弈] 议题={active_neg.config.issue_id} | "
+            f"回合={active_neg.round_index}/{active_neg.config.limits.max_rounds} | "
+            f"档位=「{band.display}」（debug 分值={active_neg.effective_persuasion()}，"
+            f"耐心={active_neg.patience}） | "
+            f"待确认方案={active_neg.pending_offer_id or '无'}"
+        )
+
+
+def _apply_debug_set(arg: str, state: LabGameState, output_fn: Callable[[str], None]) -> None:
+    parts = arg.split()
+    if len(parts) != 2:
+        output_fn("用法：/set <键> <整数>（例：/set paper_progress 50 或 /set satisfaction 75）")
+        return
+    key, raw_val = parts
+    try:
+        val = int(raw_val)
+    except ValueError:
+        output_fn(f"值必须为整数，收到：{raw_val!r}")
+        return
+    if key == "day" and val >= 1:
+        state.day = val
+    elif key == "semester" and val >= 1:
+        state.semester = val
+    elif key == "energy":
+        state.energy = max(0, min(100, val))
+    elif key in state.relation:
+        state.relation[key] = max(0, min(100, val))
+    elif key in state.player_attrs:
+        state.player_attrs[key] = max(0, val)
+    else:
+        state.world_state[key] = val
+    output_fn(f"[调试] 已设置 {key} = {val}")
 
 
 def _parse_fix_bubbles(raw_arg: str) -> list[str]:
@@ -193,6 +289,8 @@ def run_interactive_session(
     deps: TurnDependencies,
     *,
     feedback_logger: FeedbackLogger | None = None,
+    negotiation_config: NegotiationConfig | None = None,
+    game_state: LabGameState | None = None,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
     session_id: str | None = None,
@@ -200,6 +298,15 @@ def run_interactive_session(
     """Run an interactive multi-turn CLI dialogue loop and return completed turn count."""
     active_session_id = session_id or f"cli-{uuid.uuid4().hex[:12]}"
     current_mood = preset.default_mood
+    state = game_state or LabGameState(
+        day=preset.day,
+        semester=preset.semester,
+        player_attrs=dict(preset.player_attrs),
+        relation=dict(preset.relation),
+    )
+    if negotiation_config is not None:
+        state.ensure_requirement(negotiation_config.initial_requirement)
+
     history: list[HistoryMessage] = []
     if preset.opening_npc_line:
         history.append(HistoryMessage(speaker="npc", text=preset.opening_npc_line))
@@ -214,9 +321,16 @@ def run_interactive_session(
 
     completed_turns = 0
     last_turn: tuple[TurnRequest, TurnResponse] | None = None
+    active_neg: NegotiationSession | None = None
     while True:
+        if active_neg is not None and not active_neg.is_settled:
+            prompt_label = (
+                f"\n[你|博弈 R{active_neg.round_index}/{active_neg.config.limits.max_rounds}] "
+            )
+        else:
+            prompt_label = "\n[你] "
         try:
-            raw_input = input_fn("\n[你] ")
+            raw_input = input_fn(prompt_label)
         except (EOFError, KeyboardInterrupt):
             output_fn("\n已退出实验台。")
             break
@@ -234,6 +348,23 @@ def run_interactive_session(
         if text == "/history":
             output_fn(f"当前对话历史共 {len(history)} 条消息。")
             continue
+        if text == "/state":
+            _print_state_summary(state, active_neg, output_fn)
+            continue
+        if text == "/set" or text.startswith("/set "):
+            _apply_debug_set(text[4:].strip(), state, output_fn)
+            continue
+        if text == "/event" or text.startswith("/event "):
+            ev_name = text[6:].strip() or "重要剧本事件"
+            interrupted = state.trigger_major_event(ev_name)
+            if interrupted:
+                output_fn(
+                    f"[事件] 触发「{ev_name}」：已打断冷处理（已扣除满意度不恢复，"
+                    f"当前满意度={state.relation.get('satisfaction', 50)}）。"
+                )
+            else:
+                output_fn(f"[事件] 触发「{ev_name}」（当前无活跃冷处理）。")
+            continue
         if text == "/reset":
             history = (
                 [HistoryMessage(speaker="npc", text=preset.opening_npc_line)]
@@ -242,7 +373,8 @@ def run_interactive_session(
             )
             current_mood = preset.default_mood
             last_turn = None
-            output_fn("已重置对话历史与情绪。")
+            active_neg = None
+            output_fn("已重置对话历史、情绪与当前博弈。")
             if preset.opening_npc_line:
                 output_fn(f"[{persona.display_name}] {preset.opening_npc_line}")
             continue
@@ -253,6 +385,79 @@ def run_interactive_session(
             else:
                 current_mood = parts[1].strip()
                 output_fn(f"已切换 {persona.display_name} 情绪为：{current_mood}")
+            continue
+        if text == "/negotiate" or text.startswith("/negotiate "):
+            if negotiation_config is None:
+                output_fn("[提示] 当前场景未加载博弈配置。")
+                continue
+            if active_neg is not None and not active_neg.is_settled:
+                output_fn("[提示] 当前已有进行中的博弈，请先继续或输入 /accept /giveup 结束。")
+                continue
+            ask_arg = text[10:].strip() or None
+            try:
+                active_neg = NegotiationSession.start(
+                    negotiation_config,
+                    state,
+                    ask_id=ask_arg,
+                    seed=active_session_id,
+                )
+            except NegotiationStartError as exc:
+                output_fn(f"[无法发起博弈] {exc}")
+                continue
+            band = active_neg.current_band()
+            output_fn(
+                f"\n=== 博弈开始：{negotiation_config.title} ===\n"
+                f"诉求：{active_neg.ask_text} | 回合上限：{negotiation_config.limits.max_rounds} | "
+                f"当前态：【{band.display}】"
+            )
+            statuses = active_neg.list_chip_statuses()
+            avail = [f"{s.chip_id}({s.label})" for s in statuses if s.available]
+            output_fn(
+                "可用筹码："
+                + ("、".join(avail) if avail else "（当前无可用真实筹码，可 /chip 查看）")
+            )
+            continue
+        if text == "/chip" or text.startswith("/chip "):
+            if active_neg is None or active_neg.is_settled:
+                output_fn("[提示] 请先用 /negotiate 发起博弈后再查看或打出筹码。")
+                continue
+            chip_arg = text[5:].strip()
+            if not chip_arg:
+                output_fn("本场筹码清单：")
+                for st in active_neg.list_chip_statuses():
+                    mark = "可用" if st.available else st.reason
+                    output_fn(f"  - {st.chip_id}（{st.label}）：{mark}")
+                continue
+            try:
+                played = active_neg.stage_chip(chip_arg)
+            except ValueError as exc:
+                output_fn(f"[筹码不可用] {exc}")
+                continue
+            band = active_neg.current_band()
+            output_fn(
+                f"[筹码] 已暂存「{played.label}」（{played.summary}），"
+                f"将在下一条发言时打出；当前预期态：【{band.display}】"
+            )
+            continue
+        if text == "/accept":
+            if active_neg is None or active_neg.is_settled:
+                output_fn("[提示] 当前没有进行中的博弈。")
+                continue
+            try:
+                settlement = active_neg.accept_offer()
+            except ValueError as exc:
+                output_fn(f"[无法接受] {exc}")
+                continue
+            _print_settlement(settlement, state, output_fn)
+            active_neg = None
+            continue
+        if text == "/giveup":
+            if active_neg is None or active_neg.is_settled:
+                output_fn("[提示] 当前没有进行中的博弈。")
+                continue
+            settlement = active_neg.give_up()
+            _print_settlement(settlement, state, output_fn)
+            active_neg = None
             continue
         if text == "/bad" or text.startswith("/bad "):
             arg = text[4:].strip()
@@ -279,23 +484,51 @@ def run_interactive_session(
             )
             continue
 
-        request = TurnRequest(
-            request_id=f"cli-{uuid.uuid4().hex[:12]}",
-            session_id=active_session_id,
-            scene=preset.scene_name,
-            npc=NpcRef(npc_id=persona.persona_id, persona_ref=persona.persona_ref),
-            state_summary=StateSummary(
-                day=preset.day,
-                semester=preset.semester,
+        # Cold shoulder during normal chat: intercept without LLM call UNLESS crisis signal!
+        if (
+            (active_neg is None or active_neg.is_settled)
+            and state.is_cold_shoulder_active()
+            and not is_crisis_text(text, deps.gate_rules)
+        ):
+            output_fn(f"[{persona.display_name}] [已读不回]")
+            output_fn(
+                "  [冷处理] 对方今日不再回复普通消息（可输入 /event 组会 模拟重要事件打断）。"
+            )
+            continue
+
+        req_id = f"cli-{uuid.uuid4().hex[:12]}"
+        if active_neg is not None and not active_neg.is_settled:
+            if active_neg.awaiting_final_decision:
+                output_fn(
+                    "[提示] 已达回合上限，请使用 /accept 接受对方方案 "
+                    f"[{active_neg.pending_offer_id}] 或输入 /giveup 放弃。"
+                )
+                continue
+            request = active_neg.build_turn_request(
+                request_id=req_id,
+                session_id=active_session_id,
+                player_input=TextInput(kind="text", text=text),
+                history=history[-MAX_CLI_HISTORY:],
                 mood=current_mood,
-                player_attrs=dict(preset.player_attrs),
-                relation=dict(preset.relation),
-            ),
-            allowed_intents=list(preset.allowed_intents),
-            allowed_facts=list(preset.allowed_facts),
-            history=history[-MAX_CLI_HISTORY:],
-            player_input=TextInput(kind="text", text=text),
-        )
+            )
+        else:
+            request = TurnRequest(
+                request_id=req_id,
+                session_id=active_session_id,
+                scene=preset.scene_name,
+                npc=NpcRef(npc_id=persona.persona_id, persona_ref=persona.persona_ref),
+                state_summary=StateSummary(
+                    day=state.day,
+                    semester=state.semester,
+                    mood=current_mood,
+                    player_attrs=dict(state.player_attrs),
+                    relation=dict(state.relation),
+                ),
+                allowed_intents=list(preset.allowed_intents),
+                allowed_facts=list(preset.allowed_facts),
+                history=history[-MAX_CLI_HISTORY:],
+                player_input=TextInput(kind="text", text=text),
+            )
 
         response = run_turn(request, persona, deps)
         completed_turns += 1
@@ -304,7 +537,31 @@ def run_interactive_session(
         for line in _format_turn_output(persona, response):
             output_fn(line)
 
-        # Contract v0.1 P0 rule: NEVER append crisis turn input or system card to history
+        if active_neg is not None and not active_neg.is_settled:
+            outcome = active_neg.apply_turn_response(response)
+            if not outcome.mutated:
+                output_fn("  [博弈] 本轮为降级或危机回合，博弈状态与已暂存筹码均未扣减。")
+            else:
+                output_fn(f"  [博弈态] 【{outcome.band_rule.display}】")
+                if outcome.offer_retracted:
+                    output_fn("  [博弈] 对方态度转硬，已撤回先前松口的方案。")
+                elif outcome.pending_offer_id:
+                    offer_txt = next(
+                        o.text
+                        for o in active_neg.config.offers
+                        if o.offer_id == outcome.pending_offer_id
+                    )
+                    output_fn(
+                        f"  [方案] 对方松口提出 [{outcome.pending_offer_id}]：{offer_txt}\n"
+                        "  输入 /accept 成交，或继续博弈 / /giveup 放弃。"
+                    )
+                if outcome.awaiting_final_decision:
+                    output_fn("  [博弈] 已达最后回合，请输入 /accept 接受当前方案或 /giveup 放弃。")
+                if outcome.settlement is not None:
+                    _print_settlement(outcome.settlement, state, output_fn)
+                    active_neg = None
+
+        # Contract v0.2 P0 rule: NEVER append crisis turn input or system card to history
         if not response.flags.crisis_detected:
             history.append(HistoryMessage(speaker="player", text=text))
             for msg in response.messages:
@@ -343,6 +600,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Force-disable dialogue_data.jsonl even when enabled in config.",
     )
+    parser.add_argument(
+        "--negotiation",
+        type=Path,
+        default=None,
+        help="Optional negotiation JSON (defaults to semester_paper_goal.v1.json for advisor).",
+    )
     args = parser.parse_args(argv)
 
     repo_root = _resolve_repo_root()
@@ -375,6 +638,16 @@ def main(argv: list[str] | None = None) -> int:
     brain_prompt = load_prompt_template(repo_root / "prompts" / "brain_base.v2.md")
     mouth_prompt = load_prompt_template(repo_root / "prompts" / "mouth_base.v1.md")
     gate_rules = load_gate_rules(repo_root / "content" / "gate_rules.v1.json")
+
+    negotiation_config: NegotiationConfig | None = None
+    if args.negotiation is not None:
+        negotiation_config = load_negotiation_config(args.negotiation.resolve())
+    else:
+        default_neg = repo_root / "content" / "negotiations" / "semester_paper_goal.v1.json"
+        if default_neg.exists():
+            candidate = load_negotiation_config(default_neg)
+            if candidate.npc_ref == persona.persona_ref:
+                negotiation_config = candidate
 
     log_dir = (args.log_dir or (repo_root / "logs")).resolve()
     ops_path = log_dir / "ops.jsonl"
@@ -410,6 +683,7 @@ def main(argv: list[str] | None = None) -> int:
             persona,
             deps,
             feedback_logger=feedback_logger,
+            negotiation_config=negotiation_config,
         )
         print(f"本次共完成 {turns} 轮对话。运维日志：{ops_path}")
         if dialogue_logger.enabled:
